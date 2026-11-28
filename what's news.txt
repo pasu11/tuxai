@@ -73,29 +73,5 @@ streaming: coalesce reasoning/answer re-renders and status updates (fixes sideba
 1.3.6
 streaming: detect a stream that ends without the provider end marker ([DONE] / finish_reason / stream-end / message_stop) and flag the saved reply as possibly incomplete instead of treating it as finished
 
-1.3.7
-history: add a rename (pencil) button next to the delete x on Previous chat sessions, opening a text popup to edit the chat title and save it
-
-1.3.8
-history: the edit popup now also edits the chat messages (one textarea per message); auto-derived titles follow the first user message unless the title was renamed by hand
-
-1.3.9
-history edit popup: near-full-size card with draggable right/bottom edges, bubbles show their full text (no inner scrollbar) with a per-message clear x, and the mouse wheel anywhere in the popup scrolls the message list
-
-1.4.0
-history: the edit button now opens a standalone browser window (movable/resizable, not clamped to the sidebar) that edits the chat title and every message; the sidebar mirrors the change live, with the old in-sidebar popup kept as a fallback
-
-1.4.1
-editor window: bubbles now use the sidebar bubble look (text size setting, mint user bubble, pale-yellow assistant bubble, same padding/radius/labels) and re-measure their height when the window is resized so no blank space is left under the text
-
-1.4.2
-editor window: also apply the Interface scale (CSS zoom) and the chat text size setting, so bubble text matches the sidebar instead of looking larger
-
-1.4.3
-editor window: read the browser page zoom (Ctrl+plus or a zoom add-on) and divide it out, so the editor text keeps the sidebar chat size instead of being enlarged by the per-origin zoom
-
-1.4.4
-editor window: long chats open without the jank/flash - bubbles are measured in one batched pass (3 layouts instead of 3 per bubble), the page-zoom correction is applied before the first paint (remembering the zoom add-on's value for this origin so there is no jump), resize re-measures only when the width changed, and a "Loading chat…" status shows while the list is being measured
-
 1.4.5
-editor: the per-message x now deletes the whole message (label, bubble and text) instead of only clearing the text; works in both the editor window and the in-sidebar fallback popup
+Add ability to edit chat history.
