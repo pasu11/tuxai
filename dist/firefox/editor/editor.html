@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Edit chat</title>
+    <link rel="stylesheet" href="editor.css" />
+  </head>
+  <body>
+    <main class="editor">
+      <header class="editor-head">
+        <h1 class="editor-heading" data-i18n="history.editTitle">Edit chat</h1>
+        <span id="editor-count" class="editor-count"></span>
+      </header>
+      <input
+        id="editor-title"
+        class="editor-title"
+        type="text"
+        maxlength="200"
+        autocomplete="off"
+        spellcheck="false"
+        data-i18n-placeholder="history.editPlaceholder"
+        placeholder="Chat title"
+      />
+      <div id="editor-messages" class="editor-messages"></div>
+      <footer class="editor-foot">
+        <span id="editor-status" class="editor-status" role="status"></span>
+        <button id="editor-cancel" type="button" class="editor-btn" data-i18n="history.editCancel">Cancel</button>
+        <button id="editor-save" type="button" class="editor-btn primary" data-i18n="history.editSave">Save</button>
+      </footer>
+    </main>
+    <script src="../lib/i18n.js"></script>
+    <script src="editor.js"></script>
+  </body>
+</html>

@@ -11,6 +11,7 @@ const entries = [
   "lib",
   "content",
   "sidebar",
+  "editor",
   "icons",
   "README.md",
   "PRIVACY.md",

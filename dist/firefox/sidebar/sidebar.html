@@ -375,6 +375,23 @@
           <button id="history-delete-all" type="button" class="text-button danger-text" data-i18n="history.deleteAll">Delete all</button>
         </div>
         <div id="history-list" class="history-list"></div>
+        <!-- Rename/edit popup. Kept inside the history panel so it only renders
+             while the panel exists; the overlay covers the panel, not the composer. -->
+        <div id="history-edit-overlay" class="history-edit-overlay" hidden>
+          <div class="history-edit-card" role="dialog" aria-modal="true" aria-labelledby="history-edit-heading">
+            <div id="history-edit-heading" class="history-edit-heading" data-i18n="history.editTitle">Edit chat</div>
+            <input id="history-edit-input" class="history-edit-input" type="text" maxlength="200" autocomplete="off" data-i18n-placeholder="history.editPlaceholder" placeholder="Chat title" />
+            <div id="history-edit-messages" class="history-edit-messages"></div>
+            <div class="history-edit-actions">
+              <button id="history-edit-cancel" type="button" class="history-edit-btn" data-i18n="history.editCancel">Cancel</button>
+              <button id="history-edit-save" type="button" class="history-edit-btn primary" data-i18n="history.editSave">Save</button>
+            </div>
+            <!-- Drag handles: right edge, bottom edge, corner. -->
+            <div class="history-edit-resize e" data-axis="x" aria-hidden="true"></div>
+            <div class="history-edit-resize s" data-axis="y" aria-hidden="true"></div>
+            <div class="history-edit-resize se" data-axis="both" aria-hidden="true"></div>
+          </div>
+        </div>
       </div>
     </div>
 

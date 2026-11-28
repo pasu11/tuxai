@@ -357,6 +357,11 @@ const dom = {
   historyList: document.getElementById("history-list"),
   historyClose: document.getElementById("history-close"),
   historyDeleteAll: document.getElementById("history-delete-all"),
+  historyEditOverlay: document.getElementById("history-edit-overlay"),
+  historyEditInput: document.getElementById("history-edit-input"),
+  historyEditMessages: document.getElementById("history-edit-messages"),
+  historyEditSave: document.getElementById("history-edit-save"),
+  historyEditCancel: document.getElementById("history-edit-cancel"),
   webSearchBtn: document.getElementById("web-search-btn"),
   webSearchFetchPages: document.getElementById("web-search-fetch-pages"),
   webSearchNativeOpenai: document.getElementById("web-search-native"),
@@ -387,6 +392,11 @@ const state = {
   tabs: [],
   activeTabId: null,
   sessions: [],
+  // Session id currently being renamed in the history popup ("" when closed).
+  editingSessionId: "",
+  // Message count when that popup opened, so deleting rows is not mistaken for
+  // the chat growing underneath us.
+  editingMessageCount: 0,
   generating: false,
   abortController: null,
   lastRunKey: null,
@@ -867,6 +877,12 @@ function bindEvents() {
     closeQuickModelMenu();
     closeToolModelMenu();
     closeManageToolMenu();
+    // Rename popup sits on top of the history panel: dismiss it first so one
+    // Escape does not also close the panel behind it.
+    if (!dom.historyEditOverlay.hidden) {
+      closeHistoryEdit();
+      return;
+    }
     if (!dom.historyPanel.hidden) hideHistoryPanel();
     // Escape dismisses the selected-text bubble (clicking the space above it
     // does the same via the chat listener below).
@@ -890,6 +906,35 @@ function bindEvents() {
   dom.historyBtn.addEventListener("click", toggleHistoryPanel);
   dom.historyClose.addEventListener("click", hideHistoryPanel);
   dom.historyDeleteAll.addEventListener("click", deleteAllSessions);
+
+  dom.historyEditSave.addEventListener("click", () => {
+    saveHistoryEdit();
+  });
+  dom.historyEditCancel.addEventListener("click", closeHistoryEdit);
+  dom.historyEditInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveHistoryEdit();
+    } else if (event.key === "Escape") {
+      // Keep the history panel open: without stopPropagation the document-level
+      // Escape handler would close the panel right after the popup.
+      event.preventDefault();
+      event.stopPropagation();
+      closeHistoryEdit();
+    }
+  });
+  // Clicking the dimmed area outside the card dismisses the popup.
+  dom.historyEditOverlay.addEventListener("click", (event) => {
+    if (event.target === dom.historyEditOverlay) closeHistoryEdit();
+  });
+  dom.historyEditOverlay.addEventListener("wheel", handleHistoryEditWheel, {
+    passive: false,
+  });
+  initHistoryEditResize();
+  // Re-measure bubble heights when the sidebar is resized with the popup open.
+  window.addEventListener("resize", () => {
+    if (!dom.historyEditOverlay.hidden) autoSizeHistoryEditTextareas();
+  });
 
   dom.messageInput.addEventListener("input", () => {
     autoResizeInput();
@@ -931,6 +976,9 @@ function bindEvents() {
 
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes[CHAT_SESSIONS_KEY] && uiReady) {
+      applyExternalSessions(changes[CHAT_SESSIONS_KEY].newValue);
+    }
     if (changes[PENDING_KEY] && changes[PENDING_KEY].newValue && uiReady) {
       const handled = handlePendingRun(changes[PENDING_KEY].newValue);
       if (handled) api.storage.local.remove([PENDING_KEY]);
@@ -5694,6 +5742,7 @@ async function saveTabSession(tab) {
   const session = {
     id: tab.sessionId,
     title,
+    ...(existing && existing.titleLocked ? { titleLocked: true } : {}),
     createdAt: existing ? existing.createdAt : tab.createdAt || Date.now(),
     updatedAt: Date.now(),
     messages: tab.messages.map((m) => ({
@@ -5761,6 +5810,19 @@ function renderHistoryList() {
 
     item.appendChild(main);
 
+    const editButton = document.createElement("button");
+    editButton.type = "button";
+    editButton.className = "history-item-edit";
+    editButton.innerHTML =
+      '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+    editButton.title = t("history.edit", "Edit chat title");
+    editButton.setAttribute("aria-label", t("history.edit", "Edit chat title"));
+    editButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openChatEditor(session.id);
+    });
+    item.appendChild(editButton);
+
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
     deleteButton.className = "history-item-delete";
@@ -5782,6 +5844,7 @@ function renderHistoryList() {
 }
 
 async function deleteSession(sessionId) {
+  if (state.editingSessionId === sessionId) closeHistoryEdit();
   state.sessions = state.sessions.filter((s) => s.id !== sessionId);
 
   for (const tab of state.tabs) {
@@ -5804,7 +5867,388 @@ async function deleteSession(sessionId) {
   renderHistoryList();
 }
 
+// ---------- Edit chat session (title + message bodies) ----------
+// The edit UI lives in its own browser window (editor/editor.html) so it is not
+// clamped to the sidebar width and can be moved/resized freely. The in-sidebar
+// popup below stays as a fallback for browsers without the windows API.
+const CHAT_EDITOR_BOUNDS_KEY = "penguin_chat_editor_bounds";
+
+async function openChatEditor(sessionId) {
+  if (!sessionById(sessionId)) return;
+  if (!api.windows || typeof api.windows.create !== "function") {
+    openHistoryEdit(sessionId);
+    return;
+  }
+
+  try {
+    const bounds = await editorWindowBounds();
+    const url = `${api.runtime.getURL(
+      "editor/editor.html"
+    )}?session=${encodeURIComponent(sessionId)}`;
+    const createInfo = {
+      url,
+      type: "popup",
+      width: bounds.width,
+      height: bounds.height,
+      focused: true,
+    };
+    if (Number.isFinite(bounds.left)) createInfo.left = bounds.left;
+    if (Number.isFinite(bounds.top)) createInfo.top = bounds.top;
+    await api.windows.create(createInfo);
+    return;
+  } catch (error) {
+    // Fall through to the in-sidebar popup.
+  }
+
+  openHistoryEdit(sessionId);
+}
+
+// Reuse the last editor window bounds, otherwise open it near the right edge of
+// the current browser window (roughly where the sidebar is).
+async function editorWindowBounds() {
+  try {
+    const stored = await api.storage.local.get([CHAT_EDITOR_BOUNDS_KEY]);
+    const saved = stored[CHAT_EDITOR_BOUNDS_KEY];
+    if (saved && Number.isFinite(saved.width) && Number.isFinite(saved.height)) {
+      return {
+        width: Math.max(360, Math.round(saved.width)),
+        height: Math.max(320, Math.round(saved.height)),
+        left: Number.isFinite(saved.left) ? Math.round(saved.left) : undefined,
+        top: Number.isFinite(saved.top) ? Math.round(saved.top) : undefined,
+      };
+    }
+  } catch (error) {
+    // Fall through to the computed default.
+  }
+
+  try {
+    const win = await api.windows.getCurrent();
+    if (win && Number.isFinite(win.width) && Number.isFinite(win.height)) {
+      const width = Math.min(640, Math.max(420, Math.round(win.width * 0.55)));
+      const height = Math.min(860, Math.max(420, Math.round(win.height * 0.85)));
+      return {
+        width,
+        height,
+        left: Math.round((win.left || 0) + win.width - width - 32),
+        top: Math.round((win.top || 0) + 48),
+      };
+    }
+  } catch (error) {
+    // Fall through to the static default.
+  }
+
+  return { width: 560, height: 760 };
+}
+
+// Called when the standalone editor (or another window) rewrites the session
+// list. Mirror the change into the open tabs and repaint, but never let a
+// self-write bounce back (the JSON compare catches that).
+function applyExternalSessions(sessions) {
+  if (!Array.isArray(sessions)) return;
+  if (JSON.stringify(sessions) === JSON.stringify(state.sessions)) return;
+
+  const previous = new Map(state.sessions.map((item) => [item.id, item]));
+  state.sessions = sessions;
+
+  let activeChanged = false;
+  let titlesChanged = false;
+
+  for (const tab of state.tabs) {
+    // A live reply owns tab.messages; do not swap them mid-stream.
+    if (tab.id === state.activeTabId && state.generating) continue;
+
+    const before = previous.get(tab.sessionId);
+    const after = sessions.find((item) => item.id === tab.sessionId);
+    if (!before || !after) continue;
+
+    const title = after.title || "";
+    if (title !== tab.title) {
+      tab.title = title;
+      titlesChanged = true;
+    }
+
+    if (
+      JSON.stringify(after.messages || []) !==
+      JSON.stringify(before.messages || [])
+    ) {
+      tab.messages = (after.messages || []).map((message) => ({ ...message }));
+      if (tab.id === state.activeTabId) activeChanged = true;
+    }
+  }
+
+  if (dom.historyPanel && !dom.historyPanel.hidden) renderHistoryList();
+  if (activeChanged) renderChatFromState();
+  if (titlesChanged || activeChanged) {
+    renderTabs();
+    scheduleTabsSave();
+  }
+}
+
+function openHistoryEdit(sessionId) {
+  const session = state.sessions.find((s) => s.id === sessionId);
+  if (!session) return;
+
+  state.editingSessionId = session.id;
+  state.editingMessageCount = (session.messages || []).length;
+  dom.historyEditInput.value = session.title || "";
+  // Reveal first: textarea auto-sizing needs layout, so measuring while the
+  // overlay is still hidden would clamp every bubble to its min-height.
+  dom.historyEditOverlay.hidden = false;
+  renderHistoryEditMessages(session.messages || []);
+  dom.historyEditInput.focus();
+  dom.historyEditInput.select();
+}
+
+function renderHistoryEditMessages(messages) {
+  dom.historyEditMessages.innerHTML = "";
+
+  if (!messages.length) {
+    const empty = document.createElement("div");
+    empty.className = "history-edit-role";
+    empty.textContent = t("history.editNoMessages", "This chat has no messages.");
+    dom.historyEditMessages.appendChild(empty);
+    return;
+  }
+
+  messages.forEach((message, index) => {
+    const row = document.createElement("div");
+    row.className = "history-edit-msg";
+
+    const head = document.createElement("div");
+    head.className = "history-edit-msg-head";
+
+    const role = document.createElement("div");
+    role.className = "history-edit-role";
+    role.textContent =
+      message.role === "user"
+        ? t("role.you", "You")
+        : message.label || t("role.assistant", "Assistant");
+    head.appendChild(role);
+
+    const clearButton = document.createElement("button");
+    clearButton.type = "button";
+    clearButton.className = "history-edit-clear";
+    clearButton.innerHTML =
+      '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="M6 6l12 12"></path></svg>';
+    clearButton.title = t("history.editDelete", "Delete this message");
+    clearButton.setAttribute(
+      "aria-label",
+      t("history.editDelete", "Delete this message")
+    );
+    head.appendChild(clearButton);
+    row.appendChild(head);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "history-edit-textarea";
+    textarea.rows = 2;
+    textarea.spellcheck = false;
+    textarea.value = typeof message.content === "string" ? message.content : String(message.content || "");
+    textarea.dataset.messageIndex = String(index);
+    // Enter inserts a newline here, so Esc must not bubble to the document
+    // handler that would close the whole history panel.
+    textarea.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeHistoryEdit();
+      }
+    });
+    textarea.addEventListener("input", () => autoSizeHistoryEditTextarea(textarea));
+    clearButton.addEventListener("click", () => {
+      // Delete the whole message (label, bubble and text), not just the text.
+      row.remove();
+      if (!dom.historyEditMessages.querySelector(".history-edit-msg")) {
+        const empty = document.createElement("div");
+        empty.className = "history-edit-role";
+        empty.textContent = t(
+          "history.editNoMessages",
+          "This chat has no messages."
+        );
+        dom.historyEditMessages.appendChild(empty);
+      }
+    });
+    row.appendChild(textarea);
+
+    dom.historyEditMessages.appendChild(row);
+    autoSizeHistoryEditTextarea(textarea);
+  });
+}
+
+function autoSizeHistoryEditTextarea(textarea) {
+  // Grow to fit the whole message: no inner scrollbar on the bubble itself.
+  // scrollHeight excludes borders while the box is border-box, so add them
+  // back or the last couple of pixels stay clipped.
+  textarea.style.height = "auto";
+  const borders = textarea.offsetHeight - textarea.clientHeight;
+  textarea.style.height = `${textarea.scrollHeight + borders}px`;
+}
+
+function autoSizeHistoryEditTextareas() {
+  dom.historyEditMessages
+    .querySelectorAll(".history-edit-textarea")
+    .forEach((textarea) => autoSizeHistoryEditTextarea(textarea));
+}
+
+// The messages list is the only scroll container in the popup. Wheel events on
+// a textarea (or on the heading/title/action rows) scroll that list instead of
+// doing nothing or scrolling a bubble.
+function handleHistoryEditWheel(event) {
+  const list = dom.historyEditMessages;
+  if (!list || dom.historyEditOverlay.hidden) return;
+
+  const target = event.target;
+  const overTextarea =
+    target instanceof HTMLElement && target.tagName === "TEXTAREA";
+  if (list.contains(target) && !overTextarea) return;
+  if (list.scrollHeight <= list.clientHeight) return;
+
+  event.preventDefault();
+  const lineHeight = 16;
+  const delta =
+    event.deltaMode === 1
+      ? event.deltaY * lineHeight
+      : event.deltaMode === 2
+      ? event.deltaY * list.clientHeight
+      : event.deltaY;
+  list.scrollTop += delta;
+}
+
+// Drag the right edge / bottom edge / corner of the card to resize it. Sizes
+// are clamped by CSS (min 240x200, max 100% of the overlay).
+function initHistoryEditResize() {
+  const card = dom.historyEditOverlay.querySelector(".history-edit-card");
+  if (!card) return;
+
+  card.querySelectorAll(".history-edit-resize").forEach((handle) => {
+    const axis = handle.dataset.axis || "both";
+    handle.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+
+      const rect = card.getBoundingClientRect();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = rect.width;
+      const startHeight = rect.height;
+
+      const onMove = (moveEvent) => {
+        if (axis === "x" || axis === "both") {
+          card.style.width = `${Math.round(
+            startWidth + (moveEvent.clientX - startX)
+          )}px`;
+        }
+        if (axis === "y" || axis === "both") {
+          card.style.height = `${Math.round(
+            startHeight + (moveEvent.clientY - startY)
+          )}px`;
+        }
+        autoSizeHistoryEditTextareas();
+      };
+      const onUp = () => {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+      };
+
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+    });
+  });
+}
+
+function closeHistoryEdit() {
+  state.editingSessionId = "";
+  state.editingMessageCount = 0;
+  dom.historyEditOverlay.hidden = true;
+  dom.historyEditInput.value = "";
+  dom.historyEditMessages.innerHTML = "";
+}
+
+function sessionById(sessionId) {
+  return state.sessions.find((s) => s.id === sessionId) || null;
+}
+
+async function saveHistoryEdit() {
+  const session = sessionById(state.editingSessionId);
+  if (!session) {
+    closeHistoryEdit();
+    return;
+  }
+
+  const stored = session.messages || [];
+
+  // The chat can grow underneath an open popup (a reply is still streaming).
+  // Refuse rather than silently mismatching messages to indices. Rows the user
+  // deleted are handled separately, hence the snapshot count.
+  if (stored.length !== state.editingMessageCount) {
+    closeHistoryEdit();
+    appendSystemMessage(
+      t(
+        "history.editStale",
+        "This chat changed while it was open for editing. Reopen it and try again."
+      )
+    );
+    return;
+  }
+
+  const nextMessages = [];
+  for (const row of dom.historyEditMessages.querySelectorAll(
+    ".history-edit-msg"
+  )) {
+    const textarea = row.querySelector(".history-edit-textarea");
+    const index = Number(textarea.dataset.messageIndex);
+    const original = stored[index];
+    if (!original) {
+      closeHistoryEdit();
+      appendSystemMessage(
+        t(
+          "history.editStale",
+          "This chat changed while it was open for editing. Reopen it and try again."
+        )
+      );
+      return;
+    }
+    nextMessages.push({ ...original, content: textarea.value });
+  }
+
+  // A tab can be streaming into this very session; stop it before swapping the
+  // message array out from under the stream.
+  const sessionTabs = state.tabs.filter((tab) => tab.sessionId === session.id);
+  if (sessionTabs.some((tab) => tab.id === state.activeTabId) && state.generating) {
+    stopGenerating();
+  }
+
+  const typedTitle = dom.historyEditInput.value.trim();
+  const derivedTitle = sessionTitleFromMessages(nextMessages);
+  const titleChanged =
+    Boolean(typedTitle) && typedTitle !== (session.title || "");
+  // Clearing the box hands the title back to auto-derivation.
+  if (!typedTitle) session.titleLocked = false;
+  else if (titleChanged) session.titleLocked = true;
+  const nextTitle = session.titleLocked ? typedTitle : derivedTitle;
+
+  session.messages = nextMessages;
+  session.title = nextTitle;
+  // Deliberately leave `updatedAt` (and the array order) alone: editing an old
+  // chat should not push it to the top of the list.
+  for (const tab of sessionTabs) {
+    tab.title = nextTitle;
+    tab.messages = nextMessages.map((message) => ({ ...message }));
+  }
+
+  closeHistoryEdit();
+  await saveChatSessions();
+  // Only the active tab is projected into the chat DOM; the others re-render
+  // when they are switched to.
+  if (sessionTabs.some((tab) => tab.id === state.activeTabId)) {
+    renderChatFromState();
+  }
+  renderTabs();
+  scheduleTabsSave();
+  renderHistoryList();
+}
+
 async function deleteAllSessions() {
+  closeHistoryEdit();
   state.sessions = [];
 
   for (const tab of state.tabs) {
@@ -5844,6 +6288,7 @@ async function showHistoryPanel() {
 }
 
 function hideHistoryPanel() {
+  closeHistoryEdit();
   dom.historyPanel.hidden = true;
   dom.historyBtn.classList.remove("active");
   dom.historyBtn.setAttribute("aria-expanded", "false");
