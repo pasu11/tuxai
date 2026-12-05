@@ -202,13 +202,14 @@ API keys are stored only in the extension's local browser storage. Each provider
 ### 2. Chat normally
 
 - Type a message in the sidebar and press **Enter** (or click send). Use **Shift+Enter** for a new line.
-- The input box grows to show at least three lines.
+- The input box grows to show at least three lines (up to 140px). Drag its top edge to set a height manually (kept across reloads); double-click that edge to go back to the automatic height. The new-tab and send buttons sit beside the input box, and chat pills share the row above it.
 - Attach images, text/code files, or documents (DOCX, XLSX, PPTX, ODT, ODS, ODP) with the **attach** (paperclip) button. The file picker offers a **Supported File Types** filter plus the browser's **All Files** option so you can still pick anything; text is extracted in the browser before sending. Supported types are detected by MIME type, extension, or content for unknown text files.
 - Responses stream in; Markdown is rendered live, and reasoning output is shown in a collapsible box when the model provides it.
 - While a reply streams, the chat auto-scrolls until the top of the reply (model label included) is pinned at the top of the view. It then stops so you can read from the beginning; click the floating **↓** button to jump to the newest text and follow the rest of the stream. Scrolling up pauses auto-scroll.
 - Click the copy icon under any message to copy its full text.
 - Click the speaker icon under an assistant message to read it aloud (see [Text-to-speech](#8-text-to-speech)).
 - Use the **+** button to start a new chat, and the **history** button to toggle the previous-sessions panel (click it again, press **Back**, or press **Esc** to return to the chat). Chat sessions are saved in local browser storage.
+- Press **Ctrl+F** (or **Cmd+F** on macOS) — or click the **magnifier** in the header — to open a find bar over the chat. It searches the active chat tab only (other tabs and old sessions are not searched), shows `current/total` matches, highlights every hit, and jumps to a match with the **↑ / ↓** buttons, **Enter / Shift+Enter**, **F3**, or **Ctrl+G**. **Esc** closes the bar and returns focus to the message box. Each jump centres the highlighted words themselves (not the whole message) in the chat area, below the find bar, so a hit inside a long reply is never hidden under it.
 
 ### 3. Send selected text to the sidebar
 

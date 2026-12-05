@@ -1,5 +1,3 @@
-
-
 1.2.0
 -add pin to popup
 -add tab session
@@ -9,7 +7,6 @@
 -disable autoscroll
 -fix history button
 -upload fix
-
 
 1.2.2
 -auto scroll fix
@@ -45,7 +42,6 @@ icons fix
 1.2.8
 selection bubble exit adjustment
 
-
 1.2.9
 add replace function for text box
 repair popup location so it doesn't block text.
@@ -75,3 +71,33 @@ streaming: detect a stream that ends without the provider end marker ([DONE] / f
 
 1.4.5
 Add ability to edit chat history.
+
+1.4.6
+find in chat: magnifier in the header or Ctrl/Cmd+F opens a find bar over the chat; match counter, prev/next, highlights and jump-to-message. Searches the active chat tab only.
+
+1.4.7
+find in chat: jump to the matched words themselves and centre them in the visible chat area instead of centring the whole message, so a hit in a long reply is no longer hidden under the find bar or at the bottom edge
+
+1.4.8
+composer: new-tab and send buttons moved to the sides of the input box, which removes the bottom row and gives the chat more height; chat tabs moved into the top chips row; drag the input box's top edge to resize it, double-click to reset
+
+1.4.9
+chat tabs: pills show six characters plus the close button (no model icon); the full title stays in the tooltip
+
+1.5.0
+composer: web-search globe moved to the far left of the chips row, directly above the new-tab button
+
+1.5.1
+composer: web-search globe now sits just above the new-tab button in the input row's left column; the model picker keeps the left edge of the chips row
+
+1.5.2
+chat tabs: the pill strip now stretches up to the attach button instead of stopping at 36% width, so more conversations fit before it scrolls
+
+1.5.3
+find in chat: jumps are instant and rebuild the highlight range right before scrolling, so a match is no longer left under the find bar after a streaming re-render; a finished reply re-centres the current match
+
+1.5.4
+find in chat: the interface scale (CSS zoom) is now taken into account when scrolling to a match, so at 80% or 125% the match lands in the middle instead of being off screen; the streaming auto-scroll does the same conversion
+
+1.5.5
+docs: what's news.txt is sorted into ascending version order again

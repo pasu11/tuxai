@@ -14,6 +14,12 @@
       "header.toggleLanguage": "Switch language",
       "header.toggleSettings": "Toggle settings",
 
+      "find.toggle": "Find in chat",
+      "find.placeholder": "Find in this chat",
+      "find.prev": "Previous match",
+      "find.next": "Next match",
+      "find.close": "Close",
+
       "tab.cloud": "Cloud Server",
       "tab.local": "Local Server",
       "tab.ui": "UI",
@@ -163,6 +169,7 @@
       "composer.history": "Previous chat sessions",
       "composer.newChat": "New chat",
       "composer.newTab": "New tab",
+      "composer.resizeHint": "Drag to resize · double-click to reset",
       "composer.ask": "Ask TuxAI...",
       "composer.message": "Message",
       "composer.send": "Send message",
@@ -246,6 +253,12 @@
       "header.toggleTheme": "切换主题",
       "header.toggleLanguage": "切换语言",
       "header.toggleSettings": "切换设置",
+
+      "find.toggle": "在聊天中查找",
+      "find.placeholder": "在此聊天中查找",
+      "find.prev": "上一处",
+      "find.next": "下一处",
+      "find.close": "关闭",
 
       "tab.cloud": "云端服务",
       "tab.local": "本地服务",
@@ -387,6 +400,7 @@
       "composer.history": "历史会话",
       "composer.newChat": "新对话",
       "composer.newTab": "新标签页",
+      "composer.resizeHint": "拖动调整高度 · 双击复位",
       "composer.ask": "向 TuxAI 提问……",
       "composer.message": "消息",
       "composer.send": "发送消息",

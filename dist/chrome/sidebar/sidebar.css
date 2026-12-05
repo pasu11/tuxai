@@ -22,6 +22,9 @@
   --code-text: #e2e8f0;
   --settings-card-a: #fffed9;
   --settings-card-b: #e2ecee;
+  --find-hit-bg: rgba(250, 204, 21, 0.45);
+  --find-hit-active-bg: #f59e0b;
+  --find-hit-active-text: #1a1205;
 }
 
 [data-theme="dark"] {
@@ -47,6 +50,9 @@
   --code-text: #dbeafe;
   --settings-card-a: #101a2b;
   --settings-card-b: #16233a;
+  --find-hit-bg: rgba(250, 204, 21, 0.38);
+  --find-hit-active-bg: #fbbf24;
+  --find-hit-active-text: #1a1205;
 }
 
 * {
@@ -212,6 +218,11 @@ body {
 
 .icon-button:active {
   transform: scale(0.96);
+}
+
+#find-toggle.active {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* Settings panel */
@@ -717,6 +728,12 @@ body.settings-open .history-panel {
   scroll-behavior: smooth;
 }
 
+/* The find bar floats over the chat; this padding keeps the first message
+   clear of it (bar height + gap) instead of hiding it underneath. */
+.chat.find-open {
+  padding-top: 60px;
+}
+
 .scroll-to-bottom-btn {
   position: absolute;
   right: 14px;
@@ -748,6 +765,119 @@ body.settings-open .history-panel {
 .scroll-to-bottom-btn svg {
   width: 18px;
   height: 18px;
+}
+
+/* Find in chat */
+/* Absolute inside .chat-wrapper: opening/closing never reflows the chat. */
+.find-bar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: find-bar-in 0.14s ease-out;
+}
+
+@keyframes find-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 0;
+}
+
+.find-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.find-count {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+.find-count.empty {
+  color: var(--danger);
+}
+
+.find-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.find-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.find-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+}
+
+/* CSS Custom Highlight API: colours text ranges without touching the DOM, so
+   streaming re-renders, collapsed quotes and copy buttons keep working. */
+::highlight(tuxai-find) {
+  background-color: var(--find-hit-bg);
+  color: inherit;
+}
+
+::highlight(tuxai-find-active) {
+  background-color: var(--find-hit-active-bg);
+  color: var(--find-hit-active-text);
+}
+
+/* Brief outline on the message a jump landed on, so the eye finds it even
+   when the active highlight is a single short word. */
+.message.find-flash .bubble {
+  animation: find-flash 0.7s ease-out;
+}
+
+@keyframes find-flash {
+  from {
+    box-shadow: 0 0 0 3px var(--find-hit-active-bg);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 
 .chat::-webkit-scrollbar,
@@ -1100,6 +1230,7 @@ body.settings-open .history-panel {
 
 #message-input {
   flex: 1;
+  min-width: 0;
   min-height: calc(4.2em + 14px);
   max-height: 140px;
   resize: none;
@@ -1124,6 +1255,7 @@ body.settings-open .history-panel {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: flex-end;
   width: 24px;
   height: 24px;
   border: none;
@@ -1193,7 +1325,8 @@ body.settings-open .history-panel {
 .quick-model-picker {
   position: relative;
   flex: 0 1 auto;
-  min-width: 0;
+  /* Keep the model name readable when chat pills share this row. */
+  min-width: 84px;
   max-width: 70%;
   display: flex;
 }
@@ -1343,11 +1476,49 @@ body.settings-open .history-panel {
   flex: 1;
 }
 
-/* Bottom control row: new-tab, chat tabs, send */
-.composer-bottom {
+/* Left column of the input row: web search above the new-tab button. */
+.composer-side {
+  flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Drag handle on the composer's top edge. The hit area is 9px tall so it is
+   easy to grab, while the visible line only appears on hover/drag. */
+.composer-resize {
+  position: absolute;
+  top: -4px;
+  left: 40px;
+  right: 32px;
+  height: 9px;
+  z-index: 3;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.composer-resize::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.composer-resize:hover::after,
+body.composer-resizing .composer-resize::after {
+  background: var(--accent);
+}
+
+body.composer-resizing {
+  cursor: ns-resize;
+  user-select: none;
 }
 
 .new-tab-btn {
@@ -1380,12 +1551,20 @@ body.settings-open .history-panel {
 .chat-tabs {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: none;
   display: flex;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
+}
+
+/* With pills present the tab strip takes the free space up to the action
+   buttons; the spacer is only needed to push those buttons right when the
+   strip is empty. */
+.composer-actions:has(.chat-tabs:not([hidden])) .composer-spacer {
+  display: none;
 }
 
 .chat-tab {
@@ -1420,11 +1599,6 @@ body.settings-open .history-panel {
 .chat-tab:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.chat-tab .quick-model-option-icon {
-  width: 11px;
-  height: 11px;
 }
 
 .chat-tab-title {

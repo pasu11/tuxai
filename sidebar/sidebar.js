@@ -350,7 +350,15 @@ const dom = {
   fileInput: document.getElementById("file-input"),
   attachmentList: document.getElementById("attachment-list"),
   historyBtn: document.getElementById("history-btn"),
+  findToggle: document.getElementById("find-toggle"),
+  findBar: document.getElementById("find-bar"),
+  findInput: document.getElementById("find-input"),
+  findCount: document.getElementById("find-count"),
+  findPrev: document.getElementById("find-prev"),
+  findNext: document.getElementById("find-next"),
+  findClose: document.getElementById("find-close"),
   newChatBtn: document.getElementById("new-chat-btn"),
+  composerResize: document.getElementById("composer-resize"),
   newTabBtn: document.getElementById("new-tab-btn"),
   chatTabs: document.getElementById("chat-tabs"),
   historyPanel: document.getElementById("history-panel"),
@@ -401,6 +409,9 @@ const state = {
   abortController: null,
   lastRunKey: null,
   lastRunAt: 0,
+  // Find in chat. Only the active tab is searched. `restore` holds undo
+  // callbacks for the collapsed blocks the search expanded.
+  find: { query: "", matches: [], index: 0, restore: [] },
   webSearch: {
     // Off by default: the composer globe button turns it on.
     enabled: localStorage.getItem(WEB_SEARCH_ENABLED_KEY) === "true",
@@ -505,6 +516,7 @@ async function init() {
   );
   restoreSettingsPanelVisibility();
   bindEvents();
+  restoreComposerManualHeight();
   applyLanguage(localStorage.getItem(LANGUAGE_KEY) || "auto");
   refreshConsentNotice();
   state.toolState = await getToolState();
@@ -873,10 +885,37 @@ function bindEvents() {
     }
   });
   document.addEventListener("keydown", (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    // Ctrl/Cmd+F is intercepted here: the browser's own find bar only covers
+    // the page, never the sidebar document.
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      if (isFindOpen()) {
+        dom.findInput.focus();
+        dom.findInput.select();
+      } else {
+        openFindBar();
+      }
+      return;
+    }
+    if (
+      (event.key === "F3" || (mod && !event.altKey && event.key.toLowerCase() === "g")) &&
+      isFindOpen()
+    ) {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+      return;
+    }
     if (event.key !== "Escape") return;
     closeQuickModelMenu();
     closeToolModelMenu();
     closeManageToolMenu();
+    // The find bar sits on top of the chat: dismiss it before any panel behind
+    // it so one Escape does not close both.
+    if (isFindOpen()) {
+      closeFindBar();
+      return;
+    }
     // Rename popup sits on top of the history panel: dismiss it first so one
     // Escape does not also close the panel behind it.
     if (!dom.historyEditOverlay.hidden) {
@@ -904,6 +943,7 @@ function bindEvents() {
   dom.fileInput.addEventListener("change", () => handleSelectedFiles());
 
   dom.historyBtn.addEventListener("click", toggleHistoryPanel);
+  bindFindControls();
   dom.historyClose.addEventListener("click", hideHistoryPanel);
   dom.historyDeleteAll.addEventListener("click", deleteAllSessions);
 
@@ -931,6 +971,7 @@ function bindEvents() {
     passive: false,
   });
   initHistoryEditResize();
+  initComposerResize();
   // Re-measure bubble heights when the sidebar is resized with the popup open.
   window.addEventListener("resize", () => {
     if (!dom.historyEditOverlay.hidden) autoSizeHistoryEditTextareas();
@@ -1586,6 +1627,9 @@ function toggleSettingsPanel() {
 
   if (!dom.settingsPanel.hidden) {
     hideHistoryPanel();
+    // The settings panel covers the chat area, so an open find bar would point
+    // at invisible text.
+    if (isFindOpen()) closeFindBar();
     switchSettingsTab(activeSettingsTab);
   }
 
@@ -3851,6 +3895,7 @@ function renderAssistantContent(messageEl) {
     messageEl._answerBubble.hidden = !rawText.trim();
   }
   scrollStreamingMessageIntoView(messageEl);
+  if (isFindOpen()) scheduleFindRefresh();
 }
 
 function renderReasoningContent(messageEl) {
@@ -4029,8 +4074,18 @@ function scrollStreamingMessageIntoView(messageEl) {
         const anchor = answerActive ? answerBubble : messageEl;
         const chatRect = dom.chat.getBoundingClientRect();
         const anchorRect = anchor.getBoundingClientRect();
-        const anchorTop = anchorRect.top - chatRect.top + dom.chat.scrollTop;
-        target = Math.max(0, Math.min(maxScroll, anchorTop - STREAM_TOP_MARGIN));
+        // The interface scale uses CSS `zoom`: rects are visual pixels while
+        // scrollTop is layout pixels, so convert before mixing them.
+        const streamScale =
+          dom.chat.clientHeight > 0
+            ? chatRect.height / dom.chat.clientHeight
+            : 1;
+        const anchorTop =
+          (anchorRect.top - chatRect.top) / streamScale + dom.chat.scrollTop;
+        // While the find bar is open it floats over the top of the chat, so
+        // the pinned reply has to start below it.
+        const topMargin = STREAM_TOP_MARGIN + (isFindOpen() ? FIND_BAR_OFFSET : 0);
+        target = Math.max(0, Math.min(maxScroll, anchorTop - topMargin));
       }
 
       // Never scroll up: the user may have moved ahead of the pinned position.
@@ -4650,7 +4705,128 @@ function createSpeakMessageButton(messageEl) {
 
 // ---------- Chat actions ----------
 
+// The textarea grows with its content (capped at 140px by CSS). The drag handle
+// on its top edge switches to a manual height that survives reloads;
+// double-clicking the handle returns to the automatic height.
+const COMPOSER_HEIGHT_KEY = "penguin_composer_height";
+let composerManualHeight = 0;
+
+function composerHeightBounds() {
+  const el = dom.messageInput;
+  const min = Math.ceil(parseFloat(getComputedStyle(el).minHeight) || 73);
+  const max = Math.max(
+    min + 40,
+    Math.min(420, Math.round(window.innerHeight * 0.65))
+  );
+  return { min, max };
+}
+
+function storeComposerHeight(value) {
+  try {
+    localStorage.setItem(COMPOSER_HEIGHT_KEY, String(value));
+  } catch (error) {
+    // No-op.
+  }
+}
+
+function applyComposerManualHeight(px, options = {}) {
+  const { min, max } = composerHeightBounds();
+  const value = Math.round(Math.min(max, Math.max(min, px)));
+  composerManualHeight = value;
+  dom.messageInput.style.height = `${value}px`;
+  // Inline max-height overrides the 140px cap while the height is manual.
+  dom.messageInput.style.maxHeight = `${value}px`;
+  dom.messageInput.style.overflowY = "auto";
+  if (options.persist !== false) storeComposerHeight(value);
+}
+
+function clearComposerManualHeight() {
+  composerManualHeight = 0;
+  dom.messageInput.style.maxHeight = "";
+  dom.messageInput.style.overflowY = "";
+  try {
+    localStorage.removeItem(COMPOSER_HEIGHT_KEY);
+  } catch (error) {
+    // No-op.
+  }
+  autoResizeInput();
+}
+
+function restoreComposerManualHeight() {
+  let saved = 0;
+  try {
+    saved = parseInt(localStorage.getItem(COMPOSER_HEIGHT_KEY) || "", 10);
+  } catch (error) {
+    saved = 0;
+  }
+  if (Number.isFinite(saved) && saved > 0) {
+    applyComposerManualHeight(saved, { persist: false });
+  }
+}
+
+// Used when the composer is cleared: a manual height must survive the reset.
+function resetComposerInputHeight() {
+  if (composerManualHeight > 0) return;
+  dom.messageInput.style.height = "42px";
+}
+
+function initComposerResize() {
+  const handle = dom.composerResize;
+  if (!handle || !dom.messageInput) return;
+
+  handle.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = dom.messageInput.getBoundingClientRect().height;
+    document.body.classList.add("composer-resizing");
+
+    const onMove = (moveEvent) => {
+      const { min, max } = composerHeightBounds();
+      const next = Math.min(
+        max,
+        Math.max(min, startHeight - (moveEvent.clientY - startY))
+      );
+      applyComposerManualHeight(next, { persist: false });
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.classList.remove("composer-resizing");
+      if (composerManualHeight > 0) storeComposerHeight(composerManualHeight);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  });
+
+  handle.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    clearComposerManualHeight();
+  });
+
+  // Keyboard support: focus the handle and use the arrow keys.
+  handle.setAttribute("tabindex", "0");
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const current = dom.messageInput.getBoundingClientRect().height;
+    const step = event.shiftKey ? 40 : 10;
+    applyComposerManualHeight(
+      current + (event.key === "ArrowUp" ? step : -step)
+    );
+  });
+
+  // Keep a manual height inside the bounds when the sidebar is resized.
+  window.addEventListener("resize", () => {
+    if (composerManualHeight > 0) {
+      applyComposerManualHeight(composerManualHeight, { persist: false });
+    }
+  });
+}
+
 function autoResizeInput() {
+  // A manual height is owned by the user (drag handle), not by the content.
+  if (composerManualHeight > 0) return;
   dom.messageInput.style.height = "42px";
   dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 140)}px`;
 }
@@ -5032,7 +5208,7 @@ async function runStreamedChat({
   appendMessage("user", displayUserText, { collapseUserText });
   if (clearComposer) {
     dom.messageInput.value = "";
-    dom.messageInput.style.height = "42px";
+    resetComposerInputHeight();
     const composerTab = getActiveTab();
     if (composerTab) composerTab.draft = "";
     autoResizeInput();
@@ -5328,6 +5504,9 @@ async function runStreamedChat({
     state.abortController = null;
     updateSendButton();
     renderTabs();
+    // The stream is over: highlight and re-centre the match, because the
+    // re-rendered reply may have moved it while it was streaming.
+    if (isFindOpen()) refreshFind({ focus: true });
     // Flush any coalesced text before the reply is considered finished.
     flushStreamRender(assistantEl);
     scrollStreamingMessageIntoView(assistantEl);
@@ -5456,7 +5635,7 @@ async function clearChat() {
   }
   dom.chat.innerHTML = "";
   dom.messageInput.value = "";
-  dom.messageInput.style.height = "42px";
+  resetComposerInputHeight();
   autoResizeInput();
   renderAttachmentList();
   setStatus("Ready");
@@ -5502,6 +5681,19 @@ function tabDisplayTitle(tab) {
   const text = String((first && first.content) || "").trim();
   if (!text) return t("tab.untitled", "New chat");
   return text.length > 24 ? `${text.slice(0, 24)}…` : text;
+}
+
+// Tab pills show at most six characters (code points, so CJK counts as one)
+// plus an ellipsis; the full title is available in the tooltip.
+const TAB_PILL_CHARS = 6;
+
+function shortTabTitle(title) {
+  const text = String(title || "").trim();
+  if (!text) return t("tab.untitled", "New chat");
+  const chars = Array.from(text);
+  return chars.length > TAB_PILL_CHARS
+    ? `${chars.slice(0, TAB_PILL_CHARS).join("")}…`
+    : text;
 }
 
 async function loadTabs() {
@@ -5590,12 +5782,11 @@ function scheduleTabsSave() {
 function renderTabs() {
   if (!dom.chatTabs) return;
   dom.chatTabs.innerHTML = "";
-  // The strip element always stays in the layout (it is the flexible spacer
-  // that keeps the send button pinned to the right edge). Pills only appear
-  // once there is more than one conversation.
-  dom.chatTabs.hidden = false;
-
-  if (state.tabs.length < 2) return;
+  // Pills live in the composer's action row and only take space once there is
+  // more than one conversation.
+  const multi = state.tabs.length > 1;
+  dom.chatTabs.hidden = !multi;
+  if (!multi) return;
 
   for (const tab of state.tabs) {
     const button = document.createElement("button");
@@ -5603,14 +5794,14 @@ function renderTabs() {
     button.className =
       "chat-tab" + (tab.id === state.activeTabId ? " active" : "");
     button.disabled = state.generating;
-    button.title = tabDisplayTitle(tab);
-
-    const kind = quickModelKindFromId(tab.modelId || "");
-    if (kind) button.appendChild(createModelIconElement(kind));
+    const fullTitle = tabDisplayTitle(tab);
+    // The full title stays in the tooltip; the pill itself is kept short so a
+    // few conversations fit side by side in the chips row.
+    button.title = fullTitle;
 
     const label = document.createElement("span");
     label.className = "chat-tab-title";
-    label.textContent = tabDisplayTitle(tab);
+    label.textContent = shortTabTitle(fullTitle);
     button.appendChild(label);
 
     const close = document.createElement("span");
@@ -5702,6 +5893,455 @@ async function closeTab(id) {
   scheduleTabsSave();
 }
 
+// ---------- Find in chat ----------
+// Only the active tab is searched. Matching runs on the rendered text of each
+// message bubble (what the user actually reads), so the counter and the
+// painted ranges always agree. Ranges are rebuilt whenever the conversation
+// changes (tab switch, session open, stream end).
+//
+// Highlighting uses the CSS Custom Highlight API, which paints ranges without
+// touching the DOM: streaming re-renders, collapsed quotes, copy buttons and
+// code blocks keep working unchanged.
+
+const FIND_HIGHLIGHT = "tuxai-find";
+const FIND_HIGHLIGHT_ACTIVE = "tuxai-find-active";
+const FIND_MAX_MATCHES = 500;
+const FIND_DEBOUNCE_MS = 120;
+// Extra top padding while the find bar is open: bar height (36) + 8px gap.
+const FIND_BAR_OFFSET = 44;
+// Breathing room between the bar / chat edge and a highlighted match.
+const FIND_VIEW_MARGIN = 12;
+
+function supportsFindHighlight() {
+  return (
+    typeof CSS !== "undefined" &&
+    !!CSS.highlights &&
+    typeof Highlight === "function" &&
+    typeof Range === "function"
+  );
+}
+
+function messageElements() {
+  if (!dom.chat) return [];
+  return Array.from(dom.chat.querySelectorAll(".message"));
+}
+
+// Concatenated text of a bubble plus the text nodes it came from, so a
+// character offset can be turned back into a DOM position.
+function bubbleTextIndex(messageEl) {
+  const bubble = messageEl.querySelector(".bubble");
+  const nodes = [];
+  const starts = [];
+  let text = "";
+  if (!bubble) return { text, nodes, starts };
+
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+      const parent = node.parentElement;
+      if (parent && (parent.tagName === "SCRIPT" || parent.tagName === "STYLE")) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let node = walker.nextNode();
+  while (node) {
+    starts.push(text.length);
+    nodes.push(node);
+    text += node.nodeValue;
+    node = walker.nextNode();
+  }
+  return { text, nodes, starts };
+}
+
+function locateFindOffset(index, offset) {
+  const { nodes, starts } = index;
+  if (!nodes.length) return null;
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    if (offset >= starts[i]) {
+      const local = Math.min(offset - starts[i], nodes[i].nodeValue.length);
+      return { node: nodes[i], offset: local };
+    }
+  }
+  return { node: nodes[0], offset: 0 };
+}
+
+function collectFindMatches() {
+  const query = state.find.query.toLowerCase();
+  const matches = [];
+  if (!query) return matches;
+
+  const messages = messageElements();
+  for (let msgIndex = 0; msgIndex < messages.length; msgIndex += 1) {
+    const index = bubbleTextIndex(messages[msgIndex]);
+    if (!index.text) continue;
+    const haystack = index.text.toLowerCase();
+    let from = 0;
+    while (matches.length < FIND_MAX_MATCHES) {
+      const at = haystack.indexOf(query, from);
+      if (at === -1) break;
+      matches.push({ msgIndex, start: at, end: at + query.length, range: null });
+      from = at + query.length;
+    }
+    if (matches.length >= FIND_MAX_MATCHES) break;
+  }
+  return matches;
+}
+
+function buildFindRanges() {
+  const messages = messageElements();
+  for (const match of state.find.matches) {
+    match.range = null;
+    const el = messages[match.msgIndex];
+    if (!el) continue;
+    match.range = buildFindRangeFor(match, el);
+  }
+}
+
+// Rebuilds the DOM range for one match. Also used right before scrolling:
+// a live reply re-renders its markdown (new text nodes), which leaves the
+// ranges built earlier detached and therefore empty.
+function buildFindRangeFor(match, messageEl) {
+  if (!match || !messageEl) return null;
+  const index = bubbleTextIndex(messageEl);
+  const start = locateFindOffset(index, match.start);
+  const end = locateFindOffset(index, match.end);
+  if (!start || !end) return null;
+  try {
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    return range;
+  } catch (error) {
+    return null;
+  }
+}
+
+function clearFindHighlights() {
+  if (!supportsFindHighlight()) return;
+  CSS.highlights.delete(FIND_HIGHLIGHT);
+  CSS.highlights.delete(FIND_HIGHLIGHT_ACTIVE);
+}
+
+function paintFindHighlights() {
+  clearFindHighlights();
+  if (!supportsFindHighlight()) return;
+
+  const ranges = [];
+  for (const match of state.find.matches) {
+    if (match.range) ranges.push(match.range);
+  }
+  if (ranges.length) {
+    CSS.highlights.set(FIND_HIGHLIGHT, new Highlight(...ranges));
+  }
+  const active = state.find.matches[state.find.index];
+  if (active && active.range) {
+    CSS.highlights.set(FIND_HIGHLIGHT_ACTIVE, new Highlight(active.range));
+  }
+}
+
+// Collapsed user quotes render only their first line, so the full text has to
+// be visible before matching. Each expansion is undone when the bar closes.
+function expandQuotesForFind() {
+  for (const el of messageElements()) {
+    if (!el._collapsed) continue;
+    toggleUserMessageCollapse(el);
+    state.find.restore.push(() => {
+      if (el.isConnected && !el._collapsed) toggleUserMessageCollapse(el);
+    });
+  }
+}
+
+function expandReasoningForFind(messageEl) {
+  const box = messageEl && messageEl._reasoningBox;
+  if (!box || box.classList.contains("expanded")) return;
+  box.classList.add("expanded");
+  state.find.restore.push(() => {
+    if (box.isConnected) box.classList.remove("expanded");
+  });
+}
+
+function restoreFindExpansion() {
+  while (state.find.restore.length) {
+    const undo = state.find.restore.pop();
+    try {
+      undo();
+    } catch (error) {
+      // The element may have been re-rendered away; nothing to restore.
+    }
+  }
+}
+
+function updateFindCount() {
+  const total = state.find.matches.length;
+  const current = total ? state.find.index + 1 : 0;
+  if (dom.findCount) {
+    dom.findCount.textContent = `${current}/${total}`;
+    dom.findCount.classList.toggle("empty", !!state.find.query && total === 0);
+  }
+  if (dom.findPrev) dom.findPrev.disabled = total === 0;
+  if (dom.findNext) dom.findNext.disabled = total === 0;
+}
+
+let findFlashEl = null;
+let findFlashTimer = null;
+
+function flashFindMessage(messageEl) {
+  if (findFlashEl) findFlashEl.classList.remove("find-flash");
+  if (findFlashTimer) clearTimeout(findFlashTimer);
+  findFlashEl = messageEl;
+  messageEl.classList.add("find-flash");
+  findFlashTimer = setTimeout(() => {
+    if (findFlashEl) findFlashEl.classList.remove("find-flash");
+    findFlashEl = null;
+    findFlashTimer = null;
+  }, 700);
+}
+
+function focusFindMatch(target, options = {}) {
+  const total = state.find.matches.length;
+  if (!total) {
+    updateFindCount();
+    paintFindHighlights();
+    return;
+  }
+  const scroll = options.scroll !== false;
+  state.find.index = ((target % total) + total) % total;
+
+  const match = state.find.matches[state.find.index];
+  const el = messageElements()[match.msgIndex];
+  updateFindCount();
+  if (!el) {
+    paintFindHighlights();
+    return;
+  }
+
+  // Expanding folded reasoning does not change text nodes, so ranges stay
+  // valid; expanding a folded quote does, and is handled before matching.
+  expandReasoningForFind(el);
+  paintFindHighlights();
+  if (scroll) {
+    scrollFindMatchIntoView(match, el);
+    flashFindMessage(el);
+  }
+}
+
+// Scroll so the highlighted words themselves sit in the middle of the usable
+// chat area, not just the message. Long replies are several screens tall, so
+// centring the message leaves the match at the top (under the find bar) or at
+// the bottom, which is exactly what the user could not see.
+function scrollFindMatchIntoView(match, messageEl) {
+  if (!dom.chat) return;
+  const chatRect = dom.chat.getBoundingClientRect();
+  // The interface scale is applied with CSS `zoom`, so getBoundingClientRect()
+  // returns visual pixels while scrollTop/scrollHeight/clientHeight stay in
+  // layout pixels. Without this conversion a 125% scale overshoots (and 80%
+  // undershoots) by the scale factor, which left matches invisible.
+  const layoutHeight = dom.chat.clientHeight;
+  const scale = layoutHeight > 0 ? chatRect.height / layoutHeight : 1;
+  const toScrollY = (viewportY) => (viewportY - chatRect.top) / scale;
+
+  // The bar floats over the chat, so the usable area starts below its bottom
+  // edge; the chat's own padding already keeps text off the other edges.
+  const barRect = !dom.findBar.hidden
+    ? dom.findBar.getBoundingClientRect()
+    : null;
+  const topInset = Math.max(
+    FIND_VIEW_MARGIN,
+    barRect ? toScrollY(barRect.bottom) + FIND_VIEW_MARGIN : 0
+  );
+  const visibleTop = topInset;
+  const visibleBottom = layoutHeight - FIND_VIEW_MARGIN;
+  const usable = Math.max(1, visibleBottom - visibleTop);
+  const maxScroll = dom.chat.scrollHeight - layoutHeight;
+
+  const collectRects = () =>
+    match && match.range ? Array.from(match.range.getClientRects()) : [];
+  let rects = collectRects();
+  if (!rects.length && messageEl && match) {
+    // The range may point at text nodes that a re-render replaced.
+    match.range = buildFindRangeFor(match, messageEl);
+    rects = collectRects();
+  }
+
+  if (!rects.length) {
+    // Last resort: at least bring the message's top edge below the bar instead
+    // of letting scrollIntoView push a very tall message's top to the viewport
+    // edge, where the match may be hidden.
+    if (!messageEl) return;
+    const msgTop = toScrollY(messageEl.getBoundingClientRect().top);
+    const next = Math.min(
+      maxScroll,
+      Math.max(0, dom.chat.scrollTop + (msgTop - visibleTop))
+    );
+    dom.chat.scrollTo({ top: next, behavior: "instant" });
+    return;
+  }
+
+  const target = rects[0];
+  const matchCenter =
+    toScrollY(target.top) + target.height / scale / 2;
+  const delta = matchCenter - (visibleTop + usable / 2);
+  if (Math.abs(delta) < 1) return;
+
+  // Instant, not smooth: a smooth animation can be interrupted by the next
+  // keystroke or a streaming re-render and stop halfway, leaving the match
+  // under the bar. Browser find jumps instantly too.
+  const next = Math.min(maxScroll, Math.max(0, dom.chat.scrollTop + delta));
+  dom.chat.scrollTo({ top: next, behavior: "instant" });
+}
+
+// The find bar floats over the chat, so the first message would be covered
+// whenever the chat is scrolled to the top. Adding the bar's height to the
+// chat's top padding (and subtracting it from scrollTop) keeps the text where
+// the user already had it while freeing that strip.
+function setFindOffset(open) {
+  if (!dom.chat) return;
+  const active = dom.chat.classList.contains("find-open");
+  if (active === open) return;
+  const before = dom.chat.scrollTop;
+  dom.chat.classList.toggle("find-open", open);
+  // Near the very top scrollTop cannot be negative, so the compensation would
+  // slide the first messages under the bar instead of keeping them in place.
+  // There the padding wins and the text simply moves down out of the way.
+  const target = open
+    ? before < FIND_BAR_OFFSET
+      ? 0
+      : before + FIND_BAR_OFFSET
+    : Math.max(0, before - FIND_BAR_OFFSET);
+  dom.chat.scrollTo({ top: target, behavior: "instant" });
+}
+
+function refreshFind(options = {}) {
+  if (!isFindOpen()) return;
+  const resetIndex = options.resetIndex === true;
+  const focus = options.focus === true;
+
+  expandQuotesForFind();
+  state.find.matches = collectFindMatches();
+
+  if (resetIndex) state.find.index = 0;
+  if (state.find.index >= state.find.matches.length) state.find.index = 0;
+  updateFindCount();
+
+  // Do not paint or scroll while a reply streams in: the markdown body is
+  // re-rendered every few dozen milliseconds and auto-scroll owns the view.
+  if (state.generating) {
+    clearFindHighlights();
+    return;
+  }
+
+  buildFindRanges();
+  if (focus) {
+    focusFindMatch(state.find.index);
+  } else {
+    paintFindHighlights();
+  }
+}
+
+function isFindOpen() {
+  return !!dom.findBar && !dom.findBar.hidden;
+}
+
+function openFindBar() {
+  if (!dom.findBar) return;
+  if (!dom.settingsPanel.hidden) toggleSettingsPanel();
+  if (!dom.historyPanel.hidden) hideHistoryPanel();
+
+  dom.findBar.hidden = false;
+  setFindOffset(true);
+  dom.findToggle.classList.add("active");
+  dom.findToggle.setAttribute("aria-expanded", "true");
+  dom.findInput.focus();
+  dom.findInput.select();
+
+  // Pick up text typed but not yet applied (closed before the debounce fired).
+  state.find.query = dom.findInput.value;
+  if (state.find.query) refreshFind({ focus: true });
+  else updateFindCount();
+}
+
+function closeFindBar() {
+  if (!dom.findBar) return;
+  dom.findBar.hidden = true;
+  setFindOffset(false);
+  dom.findToggle.classList.remove("active");
+  dom.findToggle.setAttribute("aria-expanded", "false");
+  clearFindHighlights();
+  restoreFindExpansion();
+  state.find.matches = [];
+  state.find.index = 0;
+  updateFindCount();
+  if (dom.messageInput) dom.messageInput.focus();
+}
+
+let findUpdateTimer = null;
+let findRefreshTimer = null;
+
+// Streaming re-renders the reply body many times per second; coalesce the
+// counter refresh the same way the renderer coalesces markdown updates.
+function scheduleFindRefresh(delay = 200) {
+  if (!isFindOpen()) return;
+  if (findRefreshTimer) clearTimeout(findRefreshTimer);
+  findRefreshTimer = setTimeout(() => {
+    findRefreshTimer = null;
+    if (isFindOpen()) refreshFind();
+  }, delay);
+}
+
+function scheduleFindUpdate() {
+  if (findUpdateTimer) clearTimeout(findUpdateTimer);
+  findUpdateTimer = setTimeout(() => {
+    findUpdateTimer = null;
+    state.find.query = dom.findInput.value;
+    refreshFind({ resetIndex: true, focus: true });
+  }, FIND_DEBOUNCE_MS);
+}
+
+function stepFind(delta) {
+  if (!state.find.matches.length) return;
+  refreshFind({ focus: false });
+  focusFindMatch(state.find.index + delta);
+}
+
+function bindFindControls() {
+  if (!dom.findToggle || !dom.findBar) return;
+
+  dom.findToggle.addEventListener("click", () => {
+    if (isFindOpen()) closeFindBar();
+    else openFindBar();
+  });  dom.findClose.addEventListener("click", closeFindBar);
+  dom.findPrev.addEventListener("click", () => stepFind(-1));
+  dom.findNext.addEventListener("click", () => stepFind(1));
+  dom.findInput.addEventListener("input", scheduleFindUpdate);
+  dom.findInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (findUpdateTimer) {
+        clearTimeout(findUpdateTimer);
+        findUpdateTimer = null;
+        state.find.query = dom.findInput.value;
+        refreshFind({ resetIndex: true, focus: true });
+      } else {
+        stepFind(event.shiftKey ? -1 : 1);
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      // Keep the document-level Escape handler from also closing a panel.
+      event.stopPropagation();
+      closeFindBar();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      stepFind(-1);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      stepFind(1);
+    }
+  });
+}
+
 // ---------- Chat sessions ----------
 
 function createSessionId() {
@@ -5780,6 +6420,8 @@ function renderChatFromState() {
     });
   }
   scrollChatToBottom(true);
+  // Re-index the new DOM: the find bar covers the active tab only.
+  if (isFindOpen()) refreshFind();
 }
 
 function renderHistoryList() {
@@ -6280,6 +6922,7 @@ function toggleHistoryPanel() {
 
 async function showHistoryPanel() {
   // Flip the UI first so the button toggles immediately.
+  if (isFindOpen()) closeFindBar();
   dom.historyPanel.hidden = false;
   dom.historyBtn.classList.add("active");
   dom.historyBtn.setAttribute("aria-expanded", "true");
