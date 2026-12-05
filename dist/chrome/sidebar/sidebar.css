@@ -1238,7 +1238,8 @@ body.settings-open .history-panel {
   border-radius: 14px;
   background: var(--surface-2);
   color: var(--text);
-  padding: 11px 13px;
+  /* Right padding keeps typed text away from the floating send button. */
+  padding: 11px 48px 11px 13px;
   font: inherit;
   font-size: var(--text-size);
   line-height: 1.4;
@@ -1252,10 +1253,13 @@ body.settings-open .history-panel {
 }
 
 .send-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: flex-end;
   width: 24px;
   height: 24px;
   border: none;
@@ -1476,23 +1480,13 @@ body.settings-open .history-panel {
   flex: 1;
 }
 
-/* Left column of the input row: web search above the new-tab button. */
-.composer-side {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
 /* Drag handle on the composer's top edge. The hit area is 9px tall so it is
    easy to grab, while the visible line only appears on hover/drag. */
 .composer-resize {
   position: absolute;
   top: -4px;
-  left: 40px;
-  right: 32px;
+  left: 0;
+  right: 0;
   height: 9px;
   z-index: 3;
   cursor: ns-resize;

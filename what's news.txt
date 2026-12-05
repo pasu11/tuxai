@@ -101,3 +101,6 @@ find in chat: the interface scale (CSS zoom) is now taken into account when scro
 
 1.5.5
 docs: what's news.txt is sorted into ascending version order again
+
+1.5.6
+composer: new-tab moved to the left of the model chip and web search to its right; send now floats inside the textarea's bottom-right corner, so the input box spans the full sidebar width
