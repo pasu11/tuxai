@@ -59,6 +59,7 @@ function applyLanguage(pref) {
   if (i18n && typeof i18n.apply === "function") {
     i18n.apply(uiLang, document);
   }
+  refreshFontOptionLabels();
   if (dom.uiLanguage) dom.uiLanguage.value = value;
 }
 
@@ -133,9 +134,55 @@ const TTS_LOCAL_PROVIDER = "__local__";
 const PENDING_KEY = "penguin_pending_run";
 const NOTICE_KEY = "penguin_notice";
 const QUICK_SHORTCUT_KEY = "penguin_quick_shortcut";
+const QUICKTOOL_SHORTCUT_KEY = "penguin_quicktool_shortcut";
+const QUICKTOOL_TOOL_KEY = "penguin_quicktool_tool";
 const SELECTED_TEXT_KEY = "penguin_selected_text";
 const TEXT_SIZE_KEY = "penguin_text_size";
+const UI_FONT_KEY = "penguin_ui_font";
+const CHAT_FONT_KEY = "penguin_chat_font";
 const DEFAULT_TEXT_SIZE = 14;
+const DEFAULT_FONT_STACK =
+  '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+const SYSTEM_FONT_PRESET = {
+  stack: DEFAULT_FONT_STACK,
+  label: "System default",
+  system: true,
+};
+const PREFERRED_FONT_NAMES = [
+  { name: "Noto Sans CJK SC", label: "Noto Sans CJK SC" },
+  { name: "Noto Serif CJK SC", label: "Noto Serif CJK SC" },
+  { name: "WenQuanYi Micro Hei", label: "WenQuanYi Micro Hei / 文泉驿微米黑" },
+  { name: "Sarasa Mono SC", label: "Sarasa Mono SC / 等距更纱黑体" },
+  { name: "Sarasa Mono Slab SC", label: "Sarasa Mono Slab SC" },
+  { name: "JetBrains Maple Mono", label: "JetBrains Maple Mono" },
+  { name: "Aileron", label: "Aileron" },
+  { name: "Roboto", label: "Roboto" },
+  { name: "Inter", label: "Inter" },
+  { name: "Noto Sans", label: "Noto Sans" },
+  { name: "Noto Serif", label: "Noto Serif" },
+  { name: "Source Han Sans SC", label: "Source Han Sans SC" },
+  { name: "Source Han Serif SC", label: "Source Han Serif SC" },
+  { name: "DejaVu Sans", label: "DejaVu Sans" },
+  { name: "DejaVu Serif", label: "DejaVu Serif" },
+  { name: "Liberation Sans", label: "Liberation Sans" },
+  { name: "Liberation Serif", label: "Liberation Serif" },
+  { name: "Carlito", label: "Carlito" },
+  { name: "Cantarell", label: "Cantarell" },
+  { name: "Ubuntu", label: "Ubuntu" },
+  { name: "Segoe UI", label: "Segoe UI" },
+  { name: "Microsoft YaHei", label: "Microsoft YaHei / 微软雅黑" },
+  { name: "PingFang SC", label: "PingFang SC / 苹方" },
+  { name: "Arial", label: "Arial" },
+  { name: "Helvetica", label: "Helvetica" },
+  { name: "Georgia", label: "Georgia" },
+  { name: "Times New Roman", label: "Times New Roman" },
+  { name: "Verdana", label: "Verdana" },
+  { name: "Tahoma", label: "Tahoma" },
+  { name: "Trebuchet MS", label: "Trebuchet MS" },
+];
+const BLOCKED_FONT_NAME =
+  /(emoji|symbol|dingbat|awesome|material icons|font icons|webdings|wingdings|mathjax)/i;
+let fontPresets = [SYSTEM_FONT_PRESET];
 const TTS_MODEL_KEY = "penguin_tts_model";
 const TTS_VOICE_KEY = "penguin_tts_voice";
 const TTS_URL_KEY = "penguin_tts_url";
@@ -311,7 +358,13 @@ const dom = {
   ttsReset: document.getElementById("tts-reset"),
   interfaceScale: document.getElementById("interface-scale"),
   resetInterfaceScale: document.getElementById("reset-interface-scale"),
+  chatFont: document.getElementById("chat-font"),
+  resetChatFont: document.getElementById("reset-chat-font"),
+  interfaceFont: document.getElementById("interface-font"),
+  resetInterfaceFont: document.getElementById("reset-interface-font"),
   quickShortcut: document.getElementById("quick-shortcut"),
+  quicktoolShortcut: document.getElementById("quicktool-shortcut"),
+  quicktoolTool: document.getElementById("quicktool-tool"),
   langToggle: document.getElementById("lang-toggle"),
   uiLanguage: document.getElementById("ui-language"),
   newTool: document.getElementById("new-tool"),
@@ -391,6 +444,10 @@ const state = {
   cloudStore: {},
   modelOptions: [],
   toolState: { customTools: [], overrides: {}, deleted: [], order: [] },
+  uiFont: DEFAULT_FONT_STACK,
+  chatFont: DEFAULT_FONT_STACK,
+  quickToolShortcut: "disabled",
+  quickToolId: "",
   editingToolId: null,
   editingToolModelRef: "",
   selectedText: "",
@@ -518,12 +575,37 @@ async function init() {
   bindEvents();
   restoreComposerManualHeight();
   applyLanguage(localStorage.getItem(LANGUAGE_KEY) || "auto");
+  await initFontSettings();
   refreshConsentNotice();
   state.toolState = await getToolState();
+  const shortcutResult = await api.storage.local.get([
+    QUICK_SHORTCUT_KEY,
+    QUICKTOOL_SHORTCUT_KEY,
+    QUICKTOOL_TOOL_KEY,
+  ]);
+  const pickerShortcutRaw = shortcutResult[QUICK_SHORTCUT_KEY] || "alt";
+  const quickToolShortcutRaw =
+    shortcutResult[QUICKTOOL_SHORTCUT_KEY] || "disabled";
+  const shortcutValues = new Set(
+    Array.from(dom.quicktoolShortcut.options).map((option) => option.value)
+  );
+  const pickerShortcut = shortcutValues.has(pickerShortcutRaw)
+    ? pickerShortcutRaw
+    : "alt";
+  let quickToolShortcut = shortcutValues.has(quickToolShortcutRaw)
+    ? quickToolShortcutRaw
+    : "disabled";
+  // Defensive: never leave two active shortcuts on the same key, even if the
+  // stored settings were edited by hand or came from an older backup.
+  if (quickToolShortcut !== "disabled" && quickToolShortcut === pickerShortcut) {
+    quickToolShortcut = "disabled";
+    api.storage.local.set({ [QUICKTOOL_SHORTCUT_KEY]: quickToolShortcut });
+  }
+  state.quickToolShortcut = quickToolShortcut;
+  state.quickToolId = String(shortcutResult[QUICKTOOL_TOOL_KEY] || "");
+  dom.quickShortcut.value = pickerShortcut;
+  dom.quicktoolShortcut.value = quickToolShortcut;
   renderTools();
-
-  const shortcutResult = await api.storage.local.get([QUICK_SHORTCUT_KEY]);
-  dom.quickShortcut.value = shortcutResult[QUICK_SHORTCUT_KEY] || "alt";
 
   await restoreConnectionSettings();
   await setMode(state.mode, { skipHistory: true });
@@ -821,8 +903,33 @@ function bindEvents() {
     applyInterfaceScale(1);
   });
 
+  dom.chatFont.addEventListener("change", () => {
+    handleFontSelectChange("chat");
+  });
+
+  dom.interfaceFont.addEventListener("change", () => {
+    handleFontSelectChange("ui");
+  });
+
+  dom.resetChatFont.addEventListener("click", () => {
+    resetFontSetting("chat");
+  });
+
+  dom.resetInterfaceFont.addEventListener("click", () => {
+    resetFontSetting("ui");
+  });
+
   dom.quickShortcut.addEventListener("change", () => {
-    api.storage.local.set({ [QUICK_SHORTCUT_KEY]: dom.quickShortcut.value });
+    saveShortcutChoice("picker", dom.quickShortcut.value);
+  });
+
+  dom.quicktoolShortcut.addEventListener("change", () => {
+    saveShortcutChoice("quick", dom.quicktoolShortcut.value);
+  });
+
+  dom.quicktoolTool.addEventListener("change", () => {
+    state.quickToolId = dom.quicktoolTool.value;
+    api.storage.local.set({ [QUICKTOOL_TOOL_KEY]: state.quickToolId });
   });
 
   if (dom.langToggle) {
@@ -1076,6 +1183,301 @@ function applyTextSize(size) {
 
   document.documentElement.style.setProperty("--text-size", `${px}px`);
   dom.textSize.value = String(px);
+}
+
+function normalizeFontStack(value, fallback = DEFAULT_FONT_STACK) {
+  let stack = typeof value === "string" ? value : "";
+  stack = stack
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[;{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300)
+    .trim();
+  if (!stack || !/\p{L}/u.test(stack)) {
+    return fallback;
+  }
+  return stack;
+}
+
+function normalizeFontName(name) {
+  return String(name || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function fontStackForName(name) {
+  const escaped = String(name || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"');
+  return `"${escaped}", ${DEFAULT_FONT_STACK}`;
+}
+
+function firstFontFamily(stack) {
+  const match = String(stack || "").match(
+    /^\s*(?:"([^"]+)"|'([^']+)'|([^,]+))/
+  );
+  return (match && (match[1] || match[2] || match[3]) || "").trim();
+}
+
+function isFontAvailable(name) {
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    const text = "mmmmmmmmmmlli";
+    const escaped = String(name || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"');
+    return ["monospace", "serif", "sans-serif"].some((base) => {
+      ctx.font = `72px ${base}`;
+      const baseWidth = ctx.measureText(text).width;
+      ctx.font = `72px "${escaped}", ${base}`;
+      return Math.abs(ctx.measureText(text).width - baseWidth) > 0.1;
+    });
+  } catch (error) {
+    return false;
+  }
+}
+
+function buildFontPresets(items) {
+  const installed = new Map();
+  for (const item of items || []) {
+    const name = String(item && item.name ? item.name : "").trim();
+    if (!name) continue;
+    const key = normalizeFontName(name);
+    if (!key || installed.has(key)) continue;
+    if (
+      BLOCKED_FONT_NAME.test(name) ||
+      BLOCKED_FONT_NAME.test(String(item.label || ""))
+    ) {
+      continue;
+    }
+    installed.set(key, {
+      name,
+      label: String(item.label || name).trim() || name,
+    });
+  }
+
+  const presets = [SYSTEM_FONT_PRESET];
+  const used = new Set();
+  for (const preferred of PREFERRED_FONT_NAMES) {
+    const key = normalizeFontName(preferred.name);
+    const found = installed.get(key);
+    if (!found) continue;
+    used.add(key);
+    presets.push({
+      stack: fontStackForName(found.name),
+      label: preferred.label || found.label || found.name,
+    });
+  }
+
+  const rest = [...installed.entries()]
+    .filter(([key]) => !used.has(key))
+    .map(([, item]) => item)
+    .sort((a, b) =>
+      a.label.localeCompare(b.label, uiLang === "zh" ? "zh" : "en")
+    );
+  for (const item of rest) {
+    presets.push({ stack: fontStackForName(item.name), label: item.label });
+  }
+  return presets;
+}
+
+async function requestFontList() {
+  if (
+    !api.fontSettings ||
+    typeof api.fontSettings.getFontList !== "function"
+  ) {
+    return null;
+  }
+
+  try {
+    const result = api.fontSettings.getFontList();
+    if (result && typeof result.then === "function") return await result;
+  } catch (error) {
+    // Fall through to the callback form used by older Chrome versions.
+  }
+
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      settle(value);
+    };
+    const timer = setTimeout(
+      () => finish(reject, new Error("Font list request timed out")),
+      5000
+    );
+
+    try {
+      const maybe = api.fontSettings.getFontList((list) => {
+        const lastError = api.runtime && api.runtime.lastError;
+        if (lastError) finish(reject, new Error(lastError.message));
+        else finish(resolve, list);
+      });
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(
+          (list) => finish(resolve, list),
+          (error) => finish(reject, error)
+        );
+      }
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
+async function loadInstalledFonts() {
+  try {
+    const list = await requestFontList();
+    if (Array.isArray(list) && list.length) {
+      return list
+        .map((item) => {
+          if (typeof item === "string") return { name: item, label: item };
+          const name =
+            (item && (item.fontId || item.family || item.displayName)) || "";
+          const label =
+            (item && (item.displayName || item.family || item.fontId)) ||
+            name;
+          return { name: String(name).trim(), label: String(label).trim() };
+        })
+        .filter((item) => item.name);
+    }
+  } catch (error) {
+    // Permission or API unavailable: fall back to candidate detection.
+  }
+
+  return PREFERRED_FONT_NAMES.filter((item) => isFontAvailable(item.name)).map(
+    (item) => ({ name: item.name, label: item.label })
+  );
+}
+
+async function loadFontPresets() {
+  const installed = await loadInstalledFonts();
+  fontPresets = buildFontPresets(installed);
+}
+
+function renderFontOptions(select) {
+  if (!select) return;
+  select.innerHTML = "";
+  for (const preset of fontPresets) {
+    const option = document.createElement("option");
+    option.value = preset.stack;
+    option.textContent = preset.system
+      ? t("ui.fontSystem", "System default")
+      : preset.label;
+    select.appendChild(option);
+  }
+}
+
+function fontSelectFor(kind) {
+  return kind === "chat" ? dom.chatFont : dom.interfaceFont;
+}
+
+function fontPresetForStack(stack) {
+  const requested = normalizeFontStack(stack);
+  const direct = fontPresets.find((item) => item.stack === requested);
+  if (direct) return direct;
+
+  // Migrate stacks saved by the old fixed preset list (for example
+  // "Georgia, \"Times New Roman\", serif").
+  const family = normalizeFontName(firstFontFamily(requested));
+  if (!family) return null;
+  return (
+    fontPresets.find(
+      (item) =>
+        !item.system &&
+        normalizeFontName(firstFontFamily(item.stack)) === family
+    ) || null
+  );
+}
+
+function syncFontControls(kind, stack) {
+  const select = fontSelectFor(kind);
+  if (!select) return;
+  if (!select.options.length) renderFontOptions(select);
+  const preset = fontPresetForStack(stack);
+  select.value = preset ? preset.stack : DEFAULT_FONT_STACK;
+}
+
+function applyFontSetting(kind, value, options = {}) {
+  const { persist = true } = options;
+  const preset = fontPresetForStack(value);
+  const stack = preset ? preset.stack : DEFAULT_FONT_STACK;
+  const property = kind === "chat" ? "--chat-font" : "--ui-font";
+  const key = kind === "chat" ? CHAT_FONT_KEY : UI_FONT_KEY;
+
+  document.documentElement.style.setProperty(property, stack);
+  if (kind === "chat") state.chatFont = stack;
+  else state.uiFont = stack;
+  syncFontControls(kind, stack);
+
+  if (persist) {
+    try {
+      localStorage.setItem(key, stack);
+    } catch (error) {
+      // No-op.
+    }
+    api.storage.local.set({ [key]: stack }).catch(() => {});
+  }
+}
+
+function handleFontSelectChange(kind) {
+  const select = fontSelectFor(kind);
+  if (!select) return;
+  applyFontSetting(kind, select.value);
+}
+
+function resetFontSetting(kind) {
+  applyFontSetting(kind, DEFAULT_FONT_STACK);
+}
+
+function refreshFontOptionLabels() {
+  const entries = [
+    ["ui", dom.interfaceFont, state.uiFont],
+    ["chat", dom.chatFont, state.chatFont],
+  ];
+  for (const [kind, select, stack] of entries) {
+    if (!select) continue;
+    renderFontOptions(select);
+    syncFontControls(kind, stack || DEFAULT_FONT_STACK);
+  }
+}
+
+async function initFontSettings() {
+  await loadFontPresets();
+
+  let uiStack = DEFAULT_FONT_STACK;
+  let chatStack = DEFAULT_FONT_STACK;
+  try {
+    uiStack = normalizeFontStack(localStorage.getItem(UI_FONT_KEY));
+    chatStack = normalizeFontStack(localStorage.getItem(CHAT_FONT_KEY));
+  } catch (error) {
+    // No-op.
+  }
+
+  renderFontOptions(dom.interfaceFont);
+  renderFontOptions(dom.chatFont);
+  applyFontSetting("ui", uiStack, { persist: false });
+  applyFontSetting("chat", chatStack, { persist: false });
+
+  try {
+    localStorage.setItem(UI_FONT_KEY, state.uiFont);
+    localStorage.setItem(CHAT_FONT_KEY, state.chatFont);
+  } catch (error) {
+    // No-op.
+  }
+  try {
+    api.storage.local
+      .set({ [UI_FONT_KEY]: state.uiFont, [CHAT_FONT_KEY]: state.chatFont })
+      .catch(() => {});
+  } catch (error) {
+    // No-op.
+  }
 }
 
 // Returns the supported voice list for a known TTS model, or null when the
@@ -1644,6 +2046,10 @@ function isBackupStorageKey(key) {
     "penguin_server_type",
     "cloud_provider",
     "penguin_quick_shortcut",
+    "penguin_quicktool_shortcut",
+    "penguin_quicktool_tool",
+    "penguin_ui_font",
+    "penguin_chat_font",
     "penguin_custom_cloud_providers",
     "penguin_custom_tts_providers",
     "penguin_custom_tools",
@@ -3288,6 +3694,86 @@ function effectiveTools() {
   return effectiveToolsFromState(state.toolState);
 }
 
+// The quick-tool shortcut runs one tool directly, so this dropdown mirrors the
+// current effective tools (same order as the Tools tab). A selection that was
+// deleted falls back to the first available tool and is persisted, so the page
+// script never points at a ghost tool.
+function renderQuickToolToolOptions() {
+  if (!dom.quicktoolTool) return;
+  const tools = effectiveTools();
+  const previous = state.quickToolId || "";
+  dom.quicktoolTool.innerHTML = "";
+
+  if (!tools.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = t("ui.quickToolNoTools", "No tools available");
+    option.disabled = true;
+    option.selected = true;
+    dom.quicktoolTool.appendChild(option);
+    dom.quicktoolTool.disabled = true;
+    if (previous) {
+      state.quickToolId = "";
+      api.storage.local.set({ [QUICKTOOL_TOOL_KEY]: "" });
+    }
+    return;
+  }
+
+  const nextId = tools.some((tool) => tool.id === previous)
+    ? previous
+    : tools[0].id;
+  for (const tool of tools) {
+    const option = document.createElement("option");
+    option.value = tool.id;
+    option.textContent = tool.name;
+    dom.quicktoolTool.appendChild(option);
+  }
+  dom.quicktoolTool.disabled = false;
+  dom.quicktoolTool.value = nextId;
+  if (nextId !== previous) {
+    state.quickToolId = nextId;
+    api.storage.local.set({ [QUICKTOOL_TOOL_KEY]: nextId });
+  }
+}
+
+// The two shortcut dropdowns share one key space. The key held by one side is
+// disabled in the other; changing a selection instantly frees the old key.
+function refreshShortcutExclusivity() {
+  if (!dom.quickShortcut || !dom.quicktoolShortcut) return;
+  const pickerValue = dom.quickShortcut.value;
+  const quickValue = dom.quicktoolShortcut.value;
+
+  for (const option of dom.quicktoolShortcut.options) {
+    option.disabled =
+      pickerValue !== "disabled" && option.value === pickerValue;
+  }
+  for (const option of dom.quickShortcut.options) {
+    option.disabled =
+      quickValue !== "disabled" && option.value === quickValue;
+  }
+}
+
+// Last change wins: if a value is already used by the other dropdown, that
+// dropdown gives it up and falls back to Disabled.
+function saveShortcutChoice(kind, value) {
+  if (kind === "quick") {
+    state.quickToolShortcut = value;
+    api.storage.local.set({ [QUICKTOOL_SHORTCUT_KEY]: value });
+    if (value !== "disabled" && dom.quickShortcut.value === value) {
+      dom.quickShortcut.value = "disabled";
+      api.storage.local.set({ [QUICK_SHORTCUT_KEY]: "disabled" });
+    }
+  } else {
+    api.storage.local.set({ [QUICK_SHORTCUT_KEY]: value });
+    if (value !== "disabled" && dom.quicktoolShortcut.value === value) {
+      state.quickToolShortcut = "disabled";
+      dom.quicktoolShortcut.value = "disabled";
+      api.storage.local.set({ [QUICKTOOL_SHORTCUT_KEY]: "disabled" });
+    }
+  }
+  refreshShortcutExclusivity();
+}
+
 // ---------- Per-tool model picker ----------
 // Mirrors the composer's model picker. An empty modelRef means "same as
 // chat": the tool follows the model currently selected above the chat box.
@@ -3439,6 +3925,8 @@ function renderTools() {
 
   renderManageFields();
   renderManageToolMenu();
+  renderQuickToolToolOptions();
+  refreshShortcutExclusivity();
 
   if (!dom.selectionPanel.hidden) renderSelectionTools();
 }

@@ -24,6 +24,12 @@
   }
 
   const QUICK_SHORTCUT_KEY = "penguin_quick_shortcut";
+  const QUICKTOOL_SHORTCUT_KEY = "penguin_quicktool_shortcut";
+  const QUICKTOOL_TOOL_KEY = "penguin_quicktool_tool";
+  const UI_FONT_KEY = "penguin_ui_font";
+  const CHAT_FONT_KEY = "penguin_chat_font";
+  const DEFAULT_FONT_STACK =
+    '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
   const SHORTCUT_MODES = new Set([
     "disabled",
     "alt",
@@ -36,6 +42,10 @@
   ]);
 
   let shortcutMode = "alt";
+  let quickToolShortcutMode = "disabled";
+  let quickToolId = "";
+  let interfaceFont = DEFAULT_FONT_STACK;
+  let chatFont = DEFAULT_FONT_STACK;
   let popupEl = null;
   let popupContent = null;
   let popupTitle = null;
@@ -60,13 +70,39 @@
   let popupAnchorRect = null;
   let popupAutoPosition = true;
   let popupSourceReplaced = false;
+  // Direct-run mode: the shortcut already chose a tool, so the popup shows the
+  // result only and has no Back/Close row. Outside click and Escape dismiss it.
+  let popupDirectMode = false;
 
-  function normalizeShortcut(value) {
-    return SHORTCUT_MODES.has(value) ? value : "alt";
+  function normalizeShortcut(value, fallback = "alt") {
+    return SHORTCUT_MODES.has(value) ? value : fallback;
+  }
+
+  function normalizeFontStack(value, fallback = DEFAULT_FONT_STACK) {
+    let stack = typeof value === "string" ? value : "";
+    stack = stack
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/[;{}]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 300)
+      .trim();
+    if (!stack || !/\p{L}/u.test(stack)) {
+      return fallback;
+    }
+    return stack;
   }
 
   function applyShortcutMode(value) {
     shortcutMode = normalizeShortcut(value);
+  }
+
+  function applyQuickToolShortcutMode(value) {
+    quickToolShortcutMode = normalizeShortcut(value, "disabled");
+  }
+
+  function applyQuickToolId(value) {
+    quickToolId = typeof value === "string" ? value : "";
   }
 
   function matchesShortcut(event, mode) {
@@ -345,10 +381,12 @@
     popupAnchorRect = null;
     popupAutoPosition = true;
     popupSourceReplaced = false;
+    popupDirectMode = false;
   }
 
   // Auto-dismiss (outside click, Escape, window blur) is suppressed while the
-  // popup is pinned; only the explicit Close button may then remove it.
+  // popup is pinned; unpinning restores it. Direct-run popups have no Close
+  // button, so outside click/Escape is their normal dismissal path.
   function closePopupIfUnpinned() {
     if (popupPinned) return;
     closePopup();
@@ -444,8 +482,7 @@
       background: "#000000",
       color: "#5eead4",
       boxShadow: "0 10px 28px rgba(0, 0, 0, 0.6)",
-      fontFamily:
-        "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+      fontFamily: interfaceFont,
       fontSize: "12px",
       fontWeight: "600",
       textAlign: "center",
@@ -1168,8 +1205,7 @@
       maxWidth: "360px",
       maxHeight: "75vh",
       overflowY: "auto",
-      fontFamily:
-        "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+      fontFamily: interfaceFont,
       fontSize: "13px",
       lineHeight: "1.45",
       userSelect: "none",
@@ -1274,6 +1310,7 @@
 
     popupEl = el;
     clampPopupToViewport();
+    applyPopupFonts();
   }
 
   // Keep the popup off the selected text: prefer the space below the selection,
@@ -1339,6 +1376,7 @@
 
   function renderToolList(tools, text, source) {
     popupToolList = tools;
+    popupDirectMode = false;
     popupSelectedText = text;
     if (source) {
       popupSelectionSource = source;
@@ -1377,8 +1415,10 @@
       // Clamp to three lines so long selections never add a scrollbar.
       const previewText = document.createElement("div");
       previewText.setAttribute("data-tuxai-preview-text", "1");
+      previewText.setAttribute("data-tuxai-chat-font", "1");
       previewText.textContent = selected;
       Object.assign(previewText.style, {
+        fontFamily: chatFont,
         color: "#ffffff",
         fontSize: "12.5px",
         lineHeight: "1.45",
@@ -1498,6 +1538,7 @@
     popupContent.appendChild(toolRow);
 
     clampPopupToViewport();
+    applyPopupFonts();
   }
 
   function showToolPicker(tools, x, y, text, source, anchorRect) {
@@ -1571,8 +1612,10 @@
     // The text scrolls on its own so the copy/speaker strip stays parked in the
     // bottom-right corner of the bubble no matter how long the reply is.
     const resultText = document.createElement("div");
+    resultText.setAttribute("data-tuxai-chat-font", "1");
     resultText.textContent = popupResultText;
     Object.assign(resultText.style, {
+      fontFamily: chatFont,
       maxHeight: "280px",
       overflowY: "auto",
       whiteSpace: "pre-wrap",
@@ -1596,8 +1639,9 @@
     actions.push(createSpeakIconButton(() => popupResultText));
     result.appendChild(createBubbleActionRow(actions));
     popupContent.appendChild(result);
-    popupContent.appendChild(renderPopupActionRow());
+    if (!popupDirectMode) popupContent.appendChild(renderPopupActionRow());
     clampPopupToViewport();
+    applyPopupFonts();
   }
 
   function showPopupError(error, titleText) {
@@ -1620,8 +1664,9 @@
       overflowY: "auto",
     });
     popupContent.appendChild(message);
-    popupContent.appendChild(renderPopupActionRow());
+    if (!popupDirectMode) popupContent.appendChild(renderPopupActionRow());
     clampPopupToViewport();
+    applyPopupFonts();
   }
 
   function showPopupLoading(message, titleText) {
@@ -1641,7 +1686,8 @@
 
   async function runToolInPopup(toolId) {
     const text = popupSelectedText.trim();
-    if (!text) return;
+    const runPopup = popupEl;
+    if (!text || !runPopup) return;
 
     const tool = popupToolList.find((item) => item.id === toolId);
     const toolName = tool ? tool.name : toolId;
@@ -1656,6 +1702,12 @@
         text,
       });
 
+      // The direct popup has no Close button, so it is easy to dismiss while a
+      // request is in flight; never write a stale reply into a closed/other popup.
+      if (!popupEl || popupEl !== runPopup || !popupTitle || !popupContent) {
+        return;
+      }
+
       if (response && response.ok) {
         const model = response.model || "";
         showPopupResult(
@@ -1669,8 +1721,51 @@
         );
       }
     } catch (error) {
+      if (!popupEl || popupEl !== runPopup || !popupTitle || !popupContent) {
+        return;
+      }
       const message = error && error.message ? error.message : String(error);
       showPopupError(message, toolTitle);
+    }
+  }
+
+  function showQuickToolPopup(x, y, text, source, anchorRect) {
+    const toolId = quickToolId;
+    if (!toolId) return;
+
+    createPopup(x, y, t("popup.working", "Working..."), anchorRect);
+    const quickPopup = popupEl;
+    popupDirectMode = true;
+    popupSelectedText = text;
+    popupSelectionSource = source || null;
+    popupSourceReplaced = false;
+    showPopupLoading(t("popup.working", "Processing..."));
+
+    const fail = (message) => {
+      if (!popupEl || popupEl !== quickPopup || !popupDirectMode) return;
+      showPopupError(message, t("popup.error", "Error"));
+    };
+
+    try {
+      api.runtime
+        .sendMessage({ type: "penguin_get_tools" })
+        .then((tools) => {
+          if (!popupEl || popupEl !== quickPopup || !popupDirectMode) return;
+          const list = Array.isArray(tools) ? tools : [];
+          const tool = list.find((item) => item.id === toolId);
+          if (!tool) {
+            fail(t("popup.toolMissing", "This tool is no longer available."));
+            return;
+          }
+          popupTitle.textContent = tool.name;
+          popupToolList = [{ id: tool.id, name: tool.name }];
+          runToolInPopup(tool.id);
+        })
+        .catch((error) => {
+          fail(error && error.message ? error.message : String(error));
+        });
+    } catch (error) {
+      fail(error && error.message ? error.message : String(error));
     }
   }
 
@@ -1718,11 +1813,75 @@
     }
   }
 
+  function applyPopupFonts() {
+    if (popupEl) {
+      popupEl.style.fontFamily = interfaceFont;
+      popupEl
+        .querySelectorAll("[data-tuxai-chat-font]")
+        .forEach((node) => {
+          node.style.fontFamily = chatFont;
+        });
+      popupEl.querySelectorAll("button").forEach((button) => {
+        button.style.fontFamily = interfaceFont;
+      });
+    }
+    if (popupSpeakLabel) {
+      popupSpeakLabel.style.fontFamily = interfaceFont;
+    }
+  }
+
+  function applyInterfaceFont(value) {
+    interfaceFont = normalizeFontStack(value);
+    applyPopupFonts();
+  }
+
+  function applyChatFont(value) {
+    chatFont = normalizeFontStack(value);
+    applyPopupFonts();
+  }
+
+  function initFontSettings() {
+    try {
+      api.storage.local
+        .get([UI_FONT_KEY, CHAT_FONT_KEY])
+        .then((result) => {
+          applyInterfaceFont(result[UI_FONT_KEY]);
+          applyChatFont(result[CHAT_FONT_KEY]);
+        })
+        .catch(() => {});
+    } catch (error) {
+      // No-op.
+    }
+
+    try {
+      api.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local") return;
+        if (changes[UI_FONT_KEY]) {
+          applyInterfaceFont(changes[UI_FONT_KEY].newValue);
+        }
+        if (changes[CHAT_FONT_KEY]) {
+          applyChatFont(changes[CHAT_FONT_KEY].newValue);
+        }
+      });
+    } catch (error) {
+      // No-op.
+    }
+  }
+
   function initShortcutSettings() {
     try {
-      api.storage.local.get([QUICK_SHORTCUT_KEY]).then((result) => {
-        applyShortcutMode(result[QUICK_SHORTCUT_KEY]);
-      }).catch(() => {});
+      api.storage.local
+        .get([
+          QUICK_SHORTCUT_KEY,
+          QUICKTOOL_SHORTCUT_KEY,
+          QUICKTOOL_TOOL_KEY,
+        ])
+        .then((result) => {
+          applyShortcutMode(result[QUICK_SHORTCUT_KEY]);
+          applyQuickToolShortcutMode(result[QUICKTOOL_SHORTCUT_KEY]);
+          applyQuickToolId(result[QUICKTOOL_TOOL_KEY]);
+        })
+        .catch(() => {});
     } catch (error) {
       // No-op.
     }
@@ -1733,10 +1892,30 @@
         if (changes[QUICK_SHORTCUT_KEY]) {
           applyShortcutMode(changes[QUICK_SHORTCUT_KEY].newValue);
         }
+        if (changes[QUICKTOOL_SHORTCUT_KEY]) {
+          applyQuickToolShortcutMode(
+            changes[QUICKTOOL_SHORTCUT_KEY].newValue
+          );
+        }
+        if (changes[QUICKTOOL_TOOL_KEY]) {
+          applyQuickToolId(changes[QUICKTOOL_TOOL_KEY].newValue);
+        }
       });
     } catch (error) {
       // No-op.
     }
+  }
+
+  // Resolve which popup a mouse-release should open. The picker keeps priority
+  // if both stored shortcuts somehow resolve to the same key; the settings UI
+  // prevents that case in normal use.
+  function resolvePopupTrigger(event) {
+    const picker = matchesShortcut(event, shortcutMode);
+    const quick =
+      Boolean(quickToolId) && matchesShortcut(event, quickToolShortcutMode);
+    if (picker) return "picker";
+    if (quick) return "quick";
+    return null;
   }
 
   document.addEventListener(
@@ -1768,7 +1947,8 @@
       // A pinned popup ignores every click outside of itself so it stays put
       // until the user explicitly closes it.
       if (popupPinned && popupEl) return;
-      if (popupEl && !matchesShortcut(event, shortcutMode)) {
+      const trigger = resolvePopupTrigger(event);
+      if (popupEl && !trigger) {
         closePopupIfUnpinned();
       }
 
@@ -1778,10 +1958,21 @@
       if (!text) {
         closePopupIfUnpinned();
         clearSidebarSelection();
-      } else if (matchesShortcut(event, shortcutMode)) {
+      } else if (trigger === "picker") {
         if (popupEl) return;
         const source = captureSelectionSource(targetEl);
         showQuickPopup(
+          event.clientX,
+          event.clientY,
+          text,
+          source,
+          captureSelectionRect(targetEl, source)
+        );
+        return;
+      } else if (trigger === "quick") {
+        if (popupEl) return;
+        const source = captureSelectionSource(targetEl);
+        showQuickToolPopup(
           event.clientX,
           event.clientY,
           text,
@@ -1816,5 +2007,6 @@
   window.addEventListener("blur", closePopupIfUnpinned);
 
   initShortcutSettings();
+  initFontSettings();
   initLanguage();
 })();

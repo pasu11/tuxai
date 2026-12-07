@@ -16,6 +16,8 @@
   --border: #dbe3ec;
   --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
   --text-size: 14px;
+  --ui-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --chat-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --user-bubble: #e7fff6;
   --ai-bubble: #fffed9;
   --code-bg: #0f172a;
@@ -74,17 +76,17 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
-  font-family:
-    "Inter",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
+  font-family: var(--ui-font);
   font-size: var(--text-size);
   overflow: hidden;
+}
+
+/* Form controls do not inherit the body font by default. */
+button,
+input,
+select,
+textarea {
+  font-family: var(--ui-font);
 }
 
 /* Header */
@@ -340,6 +342,11 @@ body.settings-open .history-panel {
   background: var(--settings-card-b);
 }
 
+/* Both shortcut cards share one colour regardless of their sibling position. */
+.settings-card.settings-card-shortcuts {
+  background: var(--settings-card-b);
+}
+
 /* Cloud/Local pages use .settings-box instead of .settings-card. */
 .settings-page > .settings-box:nth-child(odd) {
   background: var(--settings-card-a);
@@ -434,6 +441,83 @@ body.settings-open .history-panel {
 
 .settings-card .field-row button {
   flex: 0 0 auto;
+}
+
+/* Display settings: size column | divider | font column. */
+.display-settings-grid {
+  --display-compact-width: 78px;
+  display: grid;
+  grid-template-columns: max-content 1px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 10px;
+  align-items: start;
+}
+
+.display-size-field {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.display-font-field {
+  grid-column: 3;
+  min-width: 0;
+}
+
+.display-row-1 {
+  grid-row: 1;
+}
+
+.display-row-2 {
+  grid-row: 2;
+}
+
+.display-settings-divider {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  width: 1px;
+  background: var(--border);
+}
+
+.display-control-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.display-font-stack {
+  width: 100%;
+}
+
+.display-settings-grid .display-compact-control {
+  width: var(--display-compact-width);
+  min-width: var(--display-compact-width);
+  max-width: var(--display-compact-width);
+  flex: 0 0 auto;
+}
+
+@media (max-width: 360px) {
+  .display-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+
+  .display-settings-divider {
+    display: none;
+  }
+
+  .display-size-field,
+  .display-font-field {
+    grid-column: 1;
+  }
+
+  .display-row-1,
+  .display-row-2 {
+    grid-row: auto;
+  }
 }
 
 .segmented {
@@ -914,6 +998,7 @@ body.settings-open .history-panel {
   padding: 10px 13px;
   border-radius: 14px;
   line-height: 1.55;
+  font-family: var(--chat-font);
   font-size: var(--text-size);
   overflow-wrap: break-word;
 }
@@ -1060,6 +1145,7 @@ body.settings-open .history-panel {
 
 .message-content {
   min-width: 0;
+  font-family: var(--chat-font);
 }
 
 /* Markdown inside AI messages */
@@ -1241,6 +1327,7 @@ body.settings-open .history-panel {
   /* Right padding keeps typed text away from the floating send button. */
   padding: 11px 48px 11px 13px;
   font: inherit;
+  font-family: var(--chat-font);
   font-size: var(--text-size);
   line-height: 1.4;
   outline: none;

@@ -151,44 +151,57 @@
       <div id="settings-page-ui" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-ui" hidden>
         <div class="settings-card">
           <div class="settings-card-title" data-i18n="ui.display">Display</div>
-          <div class="field">
-            <label for="text-size" data-i18n="ui.textSize">Text size (px)</label>
-            <div class="field-row">
-              <input id="text-size" type="number" min="10" max="24" step="1" value="14" />
-              <button id="reset-text-size" type="button" class="button button-secondary" data-i18n="ui.reset">Reset</button>
+          <div class="display-settings-grid">
+            <div class="field display-size-field display-row-1">
+              <label for="text-size" data-i18n="ui.textSize">Text size: 10–24</label>
+              <div class="display-control-stack">
+                <input id="text-size" class="display-compact-control" type="number" min="10" max="24" step="1" value="14" />
+                <button id="reset-text-size" type="button" class="button button-secondary display-compact-control" data-i18n="ui.reset">Reset</button>
+              </div>
             </div>
-            <p class="hint" data-i18n="ui.textSizeHint">Default: 14px. Range: 10–24px.</p>
+            <div class="field display-font-field display-row-1">
+              <label for="chat-font" data-i18n="ui.chatFont">Chat font</label>
+              <div class="display-control-stack display-font-stack">
+                <select id="chat-font"></select>
+                <button id="reset-chat-font" type="button" class="button button-secondary display-compact-control" data-i18n="ui.reset">Reset</button>
+              </div>
+            </div>
+            <div class="field display-size-field display-row-2">
+              <label for="interface-scale" data-i18n="ui.interfaceSize">Interface size</label>
+              <div class="display-control-stack">
+                <select id="interface-scale" class="display-compact-control">
+                  <option value="0.8">80%</option>
+                  <option value="0.9">90%</option>
+                  <option value="1" selected>100%</option>
+                  <option value="1.1">110%</option>
+                  <option value="1.25">125%</option>
+                  <option value="1.5">150%</option>
+                </select>
+                <button id="reset-interface-scale" type="button" class="button button-secondary display-compact-control" data-i18n="ui.reset">Reset</button>
+              </div>
+            </div>
+            <div class="field display-font-field display-row-2">
+              <label for="interface-font" data-i18n="ui.interfaceFont">Interface font</label>
+              <div class="display-control-stack display-font-stack">
+                <select id="interface-font"></select>
+                <button id="reset-interface-font" type="button" class="button button-secondary display-compact-control" data-i18n="ui.reset">Reset</button>
+              </div>
+            </div>
+            <div class="display-settings-divider" aria-hidden="true"></div>
           </div>
           <div class="settings-divider"></div>
           <div class="field">
-            <label for="context-size" data-i18n="ui.contextSize">Context size</label>
+            <label for="context-size" data-i18n="ui.contextSize">Context size (History sent to the model.)</label>
             <select id="context-size">
               <option value="4096">4096</option>
               <option value="8192" selected>8192</option>
               <option value="16384">16384</option>
               <option value="32768">32768</option>
             </select>
-            <p class="hint" data-i18n="ui.contextSizeHint">History sent to the model. Saved chats are never trimmed.</p>
-          </div>
-          <div class="settings-divider"></div>
-          <div class="field">
-            <label for="interface-scale" data-i18n="ui.interfaceSize">Interface size</label>
-            <div class="field-row">
-              <select id="interface-scale">
-                <option value="0.8">80%</option>
-                <option value="0.9">90%</option>
-                <option value="1" selected>100%</option>
-                <option value="1.1">110%</option>
-                <option value="1.25">125%</option>
-                <option value="1.5">150%</option>
-              </select>
-              <button id="reset-interface-scale" type="button" class="button button-secondary" data-i18n="ui.reset">Reset</button>
-            </div>
-            <p class="hint" data-i18n="ui.interfaceSizeHint">Scales the whole sidebar interface. Default: 100%.</p>
           </div>
         </div>
 
-        <div class="settings-card">
+        <div class="settings-card settings-card-shortcuts">
           <label class="settings-card-title" for="quick-shortcut" data-i18n="ui.popupShortcut">Popup shortcut</label>
           <select id="quick-shortcut">
             <option value="disabled" data-i18n="ui.shortcutDisabled">Disabled</option>
@@ -200,7 +213,27 @@
             <option value="ctrl-alt">Ctrl + Alt + select</option>
             <option value="ctrl-alt-shift">Ctrl + Alt + Shift + select</option>
           </select>
-          <p class="hint" data-i18n="ui.shortcutHint">Plain text selection is automatically sent to the TuxAI sidebar. The shortcut above shows the quick tool popup on the page instead.</p>
+        </div>
+
+        <div class="settings-card settings-card-shortcuts">
+          <div class="settings-card-title" data-i18n="ui.quickToolShortcut">Quick tool shortcut</div>
+          <div class="field">
+            <label for="quicktool-shortcut" data-i18n="ui.shortcutKey">Shortcut key</label>
+            <select id="quicktool-shortcut">
+              <option value="disabled" selected data-i18n="ui.shortcutDisabled">Disabled</option>
+              <option value="alt">Alt + select</option>
+              <option value="ctrl">Ctrl + select</option>
+              <option value="shift">Shift + select</option>
+              <option value="alt-shift">Alt + Shift + select</option>
+              <option value="ctrl-shift">Ctrl + Shift + select</option>
+              <option value="ctrl-alt">Ctrl + Alt + select</option>
+              <option value="ctrl-alt-shift">Ctrl + Alt + Shift + select</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="quicktool-tool" data-i18n="ui.quickTool">Tool</label>
+            <select id="quicktool-tool"></select>
+          </div>
         </div>
       </div>
 

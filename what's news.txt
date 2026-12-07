@@ -104,3 +104,10 @@ docs: what's news.txt is sorted into ascending version order again
 
 1.5.6
 composer: new-tab moved to the left of the model chip and web search to its right; send now floats inside the textarea's bottom-right corner, so the input box spans the full sidebar width
+
+1.6.0
+quick tool shortcut: a second popup shortcut runs one chosen tool directly on the selected text and shows only the result, with no tool list and no bottom buttons; click outside or press Esc to close
+the two popup shortcuts share one key space: a key used by one dropdown is disabled in the other, and changing a selection frees the old key
+
+1.7.0
+Add interface and chat font settings
