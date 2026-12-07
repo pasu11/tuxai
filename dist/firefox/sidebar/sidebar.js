@@ -225,6 +225,9 @@ const TTS_VOICES_LEGACY = [
 ];
 const CHAT_SESSIONS_KEY = "penguin_chat_sessions";
 const CHAT_TABS_KEY = "penguin_chat_tabs";
+// Upper bound for concurrent conversations: the new-tab button is concealed
+// once 4 tabs are open.
+const MAX_CHAT_TABS = 4;
 const INTERFACE_SCALE_KEY = "penguin_interface_scale";
 const RESTORED_MODEL_KEY = "penguin_restored_model";
 const WEB_SEARCH_ENABLED_KEY = "penguin_web_search_enabled";
@@ -6268,10 +6271,23 @@ function scheduleTabsSave() {
 }
 
 function renderTabs() {
+  // Sync the new-tab button first: it has to be disabled (and red) as soon as the
+  // fourth chat exists, including the single-tab case where the strip is hidden.
+  const atLimit = state.tabs.length >= MAX_CHAT_TABS;
+  if (dom.newTabBtn) {
+    const key = atLimit ? "composer.tabLimit" : "composer.newTab";
+    const fallback = atLimit ? "Tab limit reached (4 tabs)" : "New tab";
+    dom.newTabBtn.disabled = atLimit;
+    dom.newTabBtn.classList.toggle("at-limit", atLimit);
+    dom.newTabBtn.setAttribute("data-i18n-title", key);
+    dom.newTabBtn.setAttribute("data-i18n-aria-label", key);
+    dom.newTabBtn.title = t(key, fallback);
+    dom.newTabBtn.setAttribute("aria-label", t(key, fallback));
+  }
   if (!dom.chatTabs) return;
   dom.chatTabs.innerHTML = "";
-  // Pills live in the composer's action row and only take space once there is
-  // more than one conversation.
+  // Pills live in the composer's bottom tab row; that row stays visible for
+  // the new-tab button, only the strip is hidden while a single chat exists.
   const multi = state.tabs.length > 1;
   dom.chatTabs.hidden = !multi;
   if (!multi) return;
@@ -6330,6 +6346,12 @@ async function applyActiveTab() {
 function newTab() {
   if (state.generating) {
     appendSystemMessage("Wait for the current generation to finish first.");
+    return;
+  }
+  // Guard the cap in code as well: the button is disabled at the limit, but
+  // other entry points must not be able to open one more conversation.
+  if (state.tabs.length >= MAX_CHAT_TABS) {
+    setStatus(t("composer.tabLimit", "Tab limit reached (4 tabs)"));
     return;
   }
   const current = getActiveTab();
