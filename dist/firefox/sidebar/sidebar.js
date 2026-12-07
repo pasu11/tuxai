@@ -4324,8 +4324,12 @@ function appendMessage(role, content, options = {}) {
   if (role === "ai") {
     const contentEl = document.createElement("div");
     contentEl.className = "message-content";
-    contentEl.innerHTML = renderMarkdown(content || t("msg.thinking"));
+    const hasContent = String(content || "").trim() !== "";
+    contentEl.innerHTML = renderMarkdown(hasContent ? content : "");
     decorateCodeBlocks(contentEl);
+    // The empty "waiting for the first token" state gets an animated row
+    // instead of static placeholder markdown.
+    if (!hasContent) bubble.appendChild(createThinkingRow(messageEl));
     bubble.appendChild(contentEl);
     messageEl._contentEl = contentEl;
   } else {
@@ -4382,6 +4386,11 @@ function renderAssistantContent(messageEl) {
   const rawText = String(messageEl._rawText || "");
   messageEl._contentEl.innerHTML = renderMarkdown(rawText);
   decorateCodeBlocks(messageEl._contentEl);
+  if (rawText.trim()) {
+    // The answer has started: both thinking indicators can stop.
+    hideThinkingRow(messageEl);
+    setReasoningBusy(messageEl, false);
+  }
   if (messageEl._answerBubble) {
     messageEl._answerBubble.hidden = !rawText.trim();
   }
@@ -4399,7 +4408,57 @@ function renderReasoningContent(messageEl) {
   messageEl._reasoningContentEl.textContent = String(
     messageEl._rawReasoning || ""
   );
+  // While reasoning streams, the spinner moves into the reasoning header so
+  // the bubble itself shows the reasoning text without a duplicate label.
+  hideThinkingRow(messageEl);
+  setReasoningBusy(messageEl, true);
   scrollStreamingMessageIntoView(messageEl);
+}
+
+// Animated row shown inside an AI bubble before the first token arrives.
+// It lives outside .message-content so streaming re-renders (which replace
+// that element's innerHTML) cannot wipe it.
+function createThinkingRow(messageEl) {
+  const row = document.createElement("div");
+  row.className = "thinking-row";
+  row.setAttribute("role", "status");
+  row.setAttribute("aria-live", "polite");
+
+  const spinner = document.createElement("span");
+  spinner.className = "thinking-spinner";
+  spinner.setAttribute("aria-hidden", "true");
+
+  const label = document.createElement("span");
+  label.className = "thinking-label";
+  label.textContent = t("msg.thinking", "Thinking...");
+
+  row.appendChild(spinner);
+  row.appendChild(label);
+  messageEl._thinkingRow = row;
+  messageEl._thinkingLabelEl = label;
+  return row;
+}
+
+// The row is removed rather than hidden so find-in-chat cannot match text
+// inside an invisible element.
+function hideThinkingRow(messageEl) {
+  if (!messageEl || !messageEl._thinkingRow) return;
+  messageEl._thinkingRow.remove();
+  messageEl._thinkingRow = null;
+  messageEl._thinkingLabelEl = null;
+}
+
+function setReasoningBusy(messageEl, busy) {
+  const spinner = messageEl && messageEl._reasoningSpinner;
+  if (spinner) spinner.hidden = !busy;
+}
+
+// Stops every "still thinking" animation on a message (stream finished,
+// aborted, errored, or the reply was dropped).
+function endThinking(messageEl) {
+  if (!messageEl) return;
+  hideThinkingRow(messageEl);
+  setReasoningBusy(messageEl, false);
 }
 
 function cancelStreamRender(messageEl) {
@@ -4488,8 +4547,21 @@ function createReasoningBox(messageEl) {
 
   const header = document.createElement("div");
   header.className = "reasoning-header";
-  header.textContent = "Reasoning";
+
+  const title = document.createElement("span");
+  title.className = "reasoning-title";
+  title.textContent = t("msg.reasoning", "Reasoning");
+
+  const spinner = document.createElement("span");
+  spinner.className = "thinking-spinner";
+  spinner.hidden = true;
+  spinner.setAttribute("aria-hidden", "true");
+
+  header.appendChild(title);
+  header.appendChild(spinner);
   reasoningBox.appendChild(header);
+  messageEl._reasoningTitleEl = title;
+  messageEl._reasoningSpinner = spinner;
 
   const content = document.createElement("div");
   content.className = "reasoning-content";
@@ -6000,6 +6072,8 @@ async function runStreamedChat({
     if (isFindOpen()) refreshFind({ focus: true });
     // Flush any coalesced text before the reply is considered finished.
     flushStreamRender(assistantEl);
+    // No animation may survive a stopped/aborted/errored stream.
+    endThinking(assistantEl);
     scrollStreamingMessageIntoView(assistantEl);
   }
 }

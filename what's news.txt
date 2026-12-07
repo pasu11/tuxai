@@ -109,3 +109,6 @@ Add interface and chat font settings
 
 1.7.7
 tabs: at most 4 conversations at once - the new-tab button turned red and is unclickable when the fourth tab is open and comes back after closing one
+
+1.7.8
+a new animated thinking indicator (spinning arc + label) replaces the static "Thinking..." placeholder and stops as soon as the first token arrives; the reasoning header shows the same spinner while the model is still thinking

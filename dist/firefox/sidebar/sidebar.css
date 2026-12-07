@@ -2304,6 +2304,49 @@ body.composer-resizing {
   word-break: break-word;
 }
 
+/* Animated "still thinking" indicator: a spinning arc plus a label.
+   Shown in the AI bubble before the first token, and in the reasoning
+   header while the model is still thinking. */
+.thinking-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.thinking-row[hidden] {
+  display: none;
+}
+
+.thinking-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: thinking-spin 0.8s linear infinite;
+}
+
+.thinking-spinner[hidden] {
+  display: none;
+}
+
+@keyframes thinking-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 /* Reasoning / thinking block inside AI messages */
 .message.ai .bubble.has-reasoning {
   background: transparent;
@@ -2357,11 +2400,20 @@ body.composer-resizing {
 }
 
 .reasoning-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.reasoning-header .thinking-spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 2px;
 }
 
 .reasoning-content {
