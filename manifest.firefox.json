@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TuxAI",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "description": "An open-source AI sidebar that connects to your local LLM server or a cloud API and lets you run selected text through your tools.",
   "browser_specific_settings": {
     "gecko": {
@@ -34,7 +34,13 @@
   },
   "sidebar_action": {
     "default_title": "TuxAI",
-    "default_panel": "sidebar/sidebar.html"
+    "default_panel": "sidebar/sidebar.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "permissions": [
     "storage",

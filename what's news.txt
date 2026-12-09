@@ -119,3 +119,6 @@ sidebar: selecting text in a chat message now honours the configured popup short
 
 1.8.4
 add floating up/down button jump between user messages.
+
+1.8.5
+firefox/floorp: add the missing sidebar_action default icon so the sidebar switcher shows the TuxAI logo
