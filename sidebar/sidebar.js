@@ -999,20 +999,6 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;
-    // Alt+Up / Alt+Down step between the user's own messages, mirroring the
-    // floating arrows. Skipped inside text fields so it never eats a caret
-    // movement the user actually wanted.
-    if (
-      event.altKey &&
-      !mod &&
-      !event.shiftKey &&
-      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
-      !isEditableTarget(event.target)
-    ) {
-      event.preventDefault();
-      jumpToUserMessage(event.key === "ArrowUp" ? -1 : 1);
-      return;
-    }
     // Ctrl/Cmd+F is intercepted here: the browser's own find bar only covers
     // the page, never the sidebar document.
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
@@ -4619,15 +4605,6 @@ function isChatNearBottom(threshold = 48) {
 }
 
 // ---------- Jump between the user's own messages ----------
-
-// Keyboard shortcuts must not fire while the user is typing, otherwise
-// Alt+Up/Down would move the chat instead of the caret.
-function isEditableTarget(target) {
-  if (!target || typeof target.closest !== "function") return false;
-  return Boolean(
-    target.closest("input, textarea, select, [contenteditable='true']")
-  );
-}
 
 function getUserMessages() {
   if (!dom.chat) return [];
