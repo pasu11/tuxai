@@ -112,3 +112,10 @@ tabs: at most 4 conversations at once - the new-tab button turned red and is unc
 
 1.7.8
 a new animated thinking indicator (spinning arc + label) replaces the static "Thinking..." placeholder and stops as soon as the first token arrives; the reasoning header shows the same spinner while the model is still thinking
+
+1.7.9
+sidebar: selecting text in a chat message now honours the configured popup shortcuts (the tool list, or the quick tool that runs directly) without sending the selection to the "From your selected text" card
+
+
+1.8.1
+add floating up/down button jump between user messages.

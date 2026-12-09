@@ -233,6 +233,8 @@ You can change the shortcut (Alt, Ctrl, Shift, and combinations) or disable the 
 Settings → UI → Popup shortcut
 ```
 
+The same two shortcuts work inside the sidebar chat log: select text in a message (user or assistant) and hold the modifier to open the tool list, or use the **Quick tool shortcut** to run one tool directly. Selections made in the sidebar never fill the **"From your selected text"** card — that card stays reserved for text picked on a webpage.
+
 ### 5. Use the right-click menu
 
 1. Select text on a page.
@@ -329,7 +331,7 @@ Settings → Misc
 
 ```
 background.js              # Background service worker / event page
-content/quickselect.js     # Page selection + quick popup behavior
+content/quickselect.js     # Page and sidebar selection + quick popup behavior
 sidebar/sidebar.html       # Sidebar UI
 sidebar/sidebar.css        # Sidebar styles
 sidebar/sidebar.js         # Sidebar logic

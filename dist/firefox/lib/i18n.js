@@ -175,6 +175,8 @@
       "composer.message": "Message",
       "composer.send": "Send message",
       "composer.scrollToBottom": "Scroll to latest",
+      "composer.jumpPrevUser": "Jump to previous message",
+      "composer.jumpNextUser": "Jump to next message",
 
       "tab.untitled": "New chat",
       "tab.close": "Close tab",
@@ -411,6 +413,8 @@
       "composer.message": "消息",
       "composer.send": "发送消息",
       "composer.scrollToBottom": "滚动到最新",
+      "composer.jumpPrevUser": "跳到上一条消息",
+      "composer.jumpNextUser": "跳到下一条消息",
 
       "tab.untitled": "新对话",
       "tab.close": "关闭标签页",

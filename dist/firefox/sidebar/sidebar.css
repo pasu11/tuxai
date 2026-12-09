@@ -828,20 +828,32 @@ body.settings-open .history-panel {
   padding-top: 60px;
 }
 
+/* Floating chat navigation: previous/next message you sent, plus "jump to
+   latest" as the primary button. The stack is absolute inside .chat-wrapper so
+   showing it never reflows the chat, and every button sits in its own fixed
+   slot: hiding one must not shift the others. */
+.chat-jump-stack {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  z-index: 5;
+  width: 36px;
+  height: 0;
+}
+
 .scroll-to-bottom-btn {
   position: absolute;
-  right: 14px;
-  bottom: 12px;
-  z-index: 5;
+  right: 0;
+  bottom: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--border);
+  width: 36px;
+  height: 36px;
+  border: none;
   border-radius: 50%;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent);
+  color: #ffffff;
   cursor: pointer;
   box-shadow: var(--shadow);
   transition: transform 0.15s ease, background 0.15s ease;
@@ -849,7 +861,7 @@ body.settings-open .history-panel {
 
 .scroll-to-bottom-btn:hover {
   transform: translateY(-1px);
-  background: var(--surface-2);
+  background: var(--accent-strong);
 }
 
 .scroll-to-bottom-btn:active {
@@ -857,8 +869,55 @@ body.settings-open .history-panel {
 }
 
 .scroll-to-bottom-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
+}
+
+/* Secondary buttons in the same stack: one step to the previous/next user
+   message. Kept small and muted so the primary button stays dominant.
+   Slots are fixed (bottom offsets below), so a hidden button leaves a gap
+   instead of moving its neighbours. margin-left centres them: transform is
+   reserved for the hover lift. */
+.chat-jump-btn {
+  position: absolute;
+  left: 50%;
+  margin-left: -15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+/* Slot map (bottom offsets, 6px apart): primary 0, next 42, previous 78. */
+#jump-next-user-btn {
+  bottom: 42px;
+}
+
+#jump-prev-user-btn {
+  bottom: 78px;
+}
+
+.chat-jump-btn:hover {
+  transform: translateY(-1px);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.chat-jump-btn:active {
+  transform: translateY(0);
+}
+
+.chat-jump-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* Find in chat */

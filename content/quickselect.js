@@ -41,6 +41,14 @@
     "ctrl-alt-shift",
   ]);
 
+  // Extension pages (the sidebar) load this script directly instead of through
+  // a content_scripts entry. There is no page to auto-send to there: the popup
+  // shortcuts still work, but a plain selection must never reach the sidebar's
+  // selected-text bubble.
+  const IS_SIDEBAR_HOST =
+    document.documentElement.dataset.tuxaiHost === "sidebar";
+  const SIDEBAR_CHAT_SELECTOR = "#chat";
+
   let shortcutMode = "alt";
   let quickToolShortcutMode = "disabled";
   let quickToolId = "";
@@ -91,6 +99,20 @@
       return fallback;
     }
     return stack;
+  }
+
+  // The sidebar scales its whole UI with CSS `zoom` on <html>. Mouse and
+  // getBoundingClientRect values are visual pixels while an inline left/top is
+  // a layout pixel that gets multiplied by the zoom, so convert only when
+  // writing the popup position (scale is always 1 on regular pages).
+  function popupScale() {
+    if (!IS_SIDEBAR_HOST) return 1;
+    const zoom = parseFloat(document.documentElement.style.zoom);
+    return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  }
+
+  function toLayoutPx(value) {
+    return value / popupScale();
   }
 
   function applyShortcutMode(value) {
@@ -336,6 +358,7 @@
   }
 
   function sendSelectedText(text) {
+    if (IS_SIDEBAR_HOST) return;
     const now = Date.now();
     if (text === lastAutoSentKey && now - lastAutoSentAt < 3000) return;
     lastAutoSentKey = text;
@@ -352,6 +375,7 @@
   }
 
   function clearSidebarSelection() {
+    if (IS_SIDEBAR_HOST) return;
     if (!autoSentActive) return;
     autoSentActive = false;
     lastAutoSentKey = "";
@@ -1301,8 +1325,8 @@
         4,
         Math.max(4, window.innerHeight - rect.height - 4)
       );
-      el.style.left = `${left}px`;
-      el.style.top = `${top}px`;
+      el.style.left = `${toLayoutPx(left)}px`;
+      el.style.top = `${toLayoutPx(top)}px`;
     } catch (error) {
       el.style.left = "16px";
       el.style.top = "16px";
@@ -1340,8 +1364,8 @@
       top = rect.top;
     }
 
-    popupEl.style.left = `${clamp(left, margin, maxLeft)}px`;
-    popupEl.style.top = `${clamp(top, margin, maxTop)}px`;
+    popupEl.style.left = `${toLayoutPx(clamp(left, margin, maxLeft))}px`;
+    popupEl.style.top = `${toLayoutPx(clamp(top, margin, maxTop))}px`;
   }
 
   function popupDragStart(event) {
@@ -1370,8 +1394,8 @@
       4,
       Math.max(4, window.innerHeight - rect.height - 4)
     );
-    popupEl.style.left = `${left}px`;
-    popupEl.style.top = `${top}px`;
+    popupEl.style.left = `${toLayoutPx(left)}px`;
+    popupEl.style.top = `${toLayoutPx(top)}px`;
   }
 
   function renderToolList(tools, text, source) {
@@ -1627,7 +1651,11 @@
     // Replace is offered only on a successful tool result whose selection came
     // from an editable target that is still present in the page.
     const actions = [];
-    if (!popupSourceReplaced && isSourceUsable(popupSelectionSource)) {
+    if (
+      !IS_SIDEBAR_HOST &&
+      !popupSourceReplaced &&
+      isSourceUsable(popupSelectionSource)
+    ) {
       actions.push(
         createReplaceIconButton(
           () => popupResultText,
@@ -1947,12 +1975,54 @@
       // A pinned popup ignores every click outside of itself so it stays put
       // until the user explicitly closes it.
       if (popupPinned && popupEl) return;
+      const targetEl = resolveEventTarget(event);
+
+      // Sidebar host: only the chat log is in scope, and only the configured
+      // popup shortcuts fire. A plain selection does nothing on purpose, so a
+      // sidebar selection never reaches the selected-text bubble.
+      if (IS_SIDEBAR_HOST) {
+        if (
+          !targetEl ||
+          !targetEl.closest ||
+          !targetEl.closest(SIDEBAR_CHAT_SELECTOR)
+        ) {
+          return;
+        }
+        const sidebarTrigger = resolvePopupTrigger(event);
+        if (popupEl) {
+          if (!sidebarTrigger) closePopupIfUnpinned();
+          return;
+        }
+        if (!sidebarTrigger) return;
+        const text = getSelectionText(targetEl);
+        if (!text) return;
+        const source = captureSelectionSource(targetEl);
+        const anchorRect = captureSelectionRect(targetEl, source);
+        if (sidebarTrigger === "picker") {
+          showQuickPopup(
+            event.clientX,
+            event.clientY,
+            text,
+            source,
+            anchorRect
+          );
+        } else {
+          showQuickToolPopup(
+            event.clientX,
+            event.clientY,
+            text,
+            source,
+            anchorRect
+          );
+        }
+        return;
+      }
+
       const trigger = resolvePopupTrigger(event);
       if (popupEl && !trigger) {
         closePopupIfUnpinned();
       }
 
-      const targetEl = resolveEventTarget(event);
       const text = getSelectionText(targetEl);
 
       if (!text) {
@@ -1999,7 +2069,15 @@
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Escape") closePopupIfUnpinned();
+      if (event.key !== "Escape") return;
+      const hadPopup = Boolean(popupEl);
+      closePopupIfUnpinned();
+      // In the sidebar the same Escape would also close a settings/history
+      // panel behind the popup; when the popup was the thing dismissed, keep
+      // it as the only casualty.
+      if (IS_SIDEBAR_HOST && hadPopup && !popupEl) {
+        event.stopPropagation();
+      }
     },
     true
   );

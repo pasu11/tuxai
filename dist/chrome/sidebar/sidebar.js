@@ -388,6 +388,9 @@ const dom = {
   saveTool: document.getElementById("save-tool"),
   deleteTool: document.getElementById("delete-tool"),
   chat: document.getElementById("chat"),
+  chatJumpStack: document.getElementById("chat-jump-stack"),
+  jumpPrevUserBtn: document.getElementById("jump-prev-user-btn"),
+  jumpNextUserBtn: document.getElementById("jump-next-user-btn"),
   scrollToBottomBtn: document.getElementById("scroll-to-bottom-btn"),
   chatStatus: document.getElementById("chat-status"),
   appVersion: document.getElementById("app-version"),
@@ -996,6 +999,20 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;
+    // Alt+Up / Alt+Down step between the user's own messages, mirroring the
+    // floating arrows. Skipped inside text fields so it never eats a caret
+    // movement the user actually wanted.
+    if (
+      event.altKey &&
+      !mod &&
+      !event.shiftKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !isEditableTarget(event.target)
+    ) {
+      event.preventDefault();
+      jumpToUserMessage(event.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
     // Ctrl/Cmd+F is intercepted here: the browser's own find bar only covers
     // the page, never the sidebar document.
     if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
@@ -1166,6 +1183,13 @@ function bindEvents() {
 
   if (dom.scrollToBottomBtn) {
     dom.scrollToBottomBtn.addEventListener("click", jumpToLatest);
+  }
+
+  if (dom.jumpPrevUserBtn) {
+    dom.jumpPrevUserBtn.addEventListener("click", () => jumpToUserMessage(-1));
+  }
+  if (dom.jumpNextUserBtn) {
+    dom.jumpNextUserBtn.addEventListener("click", () => jumpToUserMessage(1));
   }
 }
 
@@ -4594,10 +4618,123 @@ function isChatNearBottom(threshold = 48) {
   return dom.chat.scrollHeight - dom.chat.scrollTop - dom.chat.clientHeight < threshold;
 }
 
+// ---------- Jump between the user's own messages ----------
+
+// Keyboard shortcuts must not fire while the user is typing, otherwise
+// Alt+Up/Down would move the chat instead of the caret.
+function isEditableTarget(target) {
+  if (!target || typeof target.closest !== "function") return false;
+  return Boolean(
+    target.closest("input, textarea, select, [contenteditable='true']")
+  );
+}
+
+function getUserMessages() {
+  if (!dom.chat) return [];
+  return Array.from(dom.chat.querySelectorAll(".message.user"));
+}
+
+// The interface scale uses CSS `zoom`, so rects are visual pixels while
+// scrollTop/scrollHeight/clientHeight stay in layout pixels. Everything below
+// converts before mixing the two (same reasoning as scrollFindMatchIntoView).
+function getChatScale() {
+  if (!dom.chat) return 1;
+  const chatRect = dom.chat.getBoundingClientRect();
+  return dom.chat.clientHeight > 0
+    ? chatRect.height / dom.chat.clientHeight
+    : 1;
+}
+
+// Top edge of a message in the chat's scroll coordinate space (layout pixels).
+function getMessageTop(messageEl) {
+  if (!dom.chat || !messageEl) return 0;
+  const chatRect = dom.chat.getBoundingClientRect();
+  return (
+    (messageEl.getBoundingClientRect().top - chatRect.top) / getChatScale() +
+    dom.chat.scrollTop
+  );
+}
+
+// The find bar floats over the chat, so a jumped-to message has to start below
+// it in the same way streamed replies do.
+function getChatTopInset() {
+  return STREAM_TOP_MARGIN + (isFindOpen() ? FIND_BAR_OFFSET : 0);
+}
+
+// Where a jumped-to message would land right now. Comparing message tops
+// against this anchor (not raw scrollTop) is what stops "next" from picking
+// the message already pinned at the top and jumping nowhere.
+function getChatAnchor() {
+  if (!dom.chat) return 0;
+  return dom.chat.scrollTop + getChatTopInset();
+}
+
+// Hide a direction when there is nothing to jump to, and the whole stack when
+// neither direction is available.
+function updateChatNavButtons() {
+  if (!dom.chat || !dom.jumpPrevUserBtn || !dom.jumpNextUserBtn) return;
+  const anchor = getChatAnchor();
+  const tops = getUserMessages().map(getMessageTop);
+  const hasPrev = tops.some((top) => top < anchor - 1);
+  const hasNext = tops.some((top) => top > anchor + 1);
+  dom.jumpPrevUserBtn.hidden = !hasPrev;
+  dom.jumpNextUserBtn.hidden = !hasNext;
+  if (dom.chatJumpStack) dom.chatJumpStack.hidden = !(hasPrev || hasNext);
+}
+
+// One step to the nearest user message above (direction < 0) or below the top
+// of the viewport.
+//
+// Deliberate choices, all learned from the find bar / streaming code:
+// - `behavior: "instant"`: .chat has scroll-behavior: smooth, and a smooth
+//   animation gets interrupted by the next streaming re-render, leaving the
+//   view halfway between two messages.
+// - Manual navigation means the user is reading, so auto-follow is switched
+//   off; otherwise the next streamed chunk drags the view back to the bottom.
+// - A folded user quote is expanded before measuring, because its height
+//   changes and the target would otherwise land on a one-line bubble.
+function jumpToUserMessage(direction) {
+  if (!dom.chat) return;
+  // Messages are aligned to this anchor, so both the search and the final
+  // scroll position use the same reference point.
+  const anchor = getChatAnchor();
+  const entries = getUserMessages()
+    .map((el) => ({ el, top: getMessageTop(el) }))
+    .filter((entry) => Number.isFinite(entry.top));
+
+  let target = null;
+  if (direction < 0) {
+    for (const entry of entries) {
+      if (entry.top < anchor - 1) target = entry;
+    }
+  } else {
+    target = entries.find((entry) => entry.top > anchor + 1) || null;
+  }
+  if (!target) return;
+
+  if (target.el._collapsed) toggleUserMessageCollapse(target.el);
+
+  const maxScroll = Math.max(0, dom.chat.scrollHeight - dom.chat.clientHeight);
+  const desired = Math.min(
+    maxScroll,
+    Math.max(0, getMessageTop(target.el) - getChatTopInset())
+  );
+  autoScrollMode = "off";
+  dom.chat.scrollTo({ top: desired, behavior: "instant" });
+  lastChatScrollTop = dom.chat.scrollTop;
+  // The instant scroll fires its event asynchronously, so refresh both the
+  // primary button and the arrows here instead of waiting for it.
+  updateScrollToBottomButton();
+}
+
 // Show the floating button whenever the latest message is out of view.
 function updateScrollToBottomButton() {
-  if (!dom.scrollToBottomBtn) return;
-  dom.scrollToBottomBtn.hidden = isChatNearBottom(80);
+  if (dom.scrollToBottomBtn) {
+    dom.scrollToBottomBtn.hidden = isChatNearBottom(80);
+  }
+  // Every code path that moves the chat or adds a message ends up here, so the
+  // up/down arrows stay in sync without extra call sites.
+  updateChatNavButtons();
 }
 
 function scrollChatToBottom(force = false) {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-tuxai-host="sidebar">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -426,12 +426,24 @@
           </svg>
         </button>
       </div>
-      <button id="scroll-to-bottom-btn" class="scroll-to-bottom-btn" type="button" hidden title="Scroll to latest" aria-label="Scroll to latest" data-i18n-title="composer.scrollToBottom" data-i18n-aria-label="composer.scrollToBottom">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 5v14"></path>
-          <path d="m19 12-7 7-7-7"></path>
-        </svg>
-      </button>
+      <div id="chat-jump-stack" class="chat-jump-stack" hidden>
+        <button id="jump-prev-user-btn" class="chat-jump-btn" type="button" hidden title="Jump to previous message" aria-label="Jump to previous message" data-i18n-title="composer.jumpPrevUser" data-i18n-aria-label="composer.jumpPrevUser">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m18 15-6-6-6 6"></path>
+          </svg>
+        </button>
+        <button id="jump-next-user-btn" class="chat-jump-btn" type="button" hidden title="Jump to next message" aria-label="Jump to next message" data-i18n-title="composer.jumpNextUser" data-i18n-aria-label="composer.jumpNextUser">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+        <button id="scroll-to-bottom-btn" class="scroll-to-bottom-btn" type="button" hidden title="Scroll to latest" aria-label="Scroll to latest" data-i18n-title="composer.scrollToBottom" data-i18n-aria-label="composer.scrollToBottom">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m7 6 5 5 5-5"></path>
+            <path d="m7 13 5 5 5-5"></path>
+          </svg>
+        </button>
+      </div>
 
       <div id="history-panel" class="history-panel" hidden>
         <div class="history-panel-header">
@@ -561,6 +573,11 @@
     </footer>
 
     <script src="../lib/i18n.js"></script>
+    <!-- Popup shortcuts inside the chat log. Loaded here as a classic script
+         because content_scripts do not run in extension pages; the
+         data-tuxai-host flag above keeps it from sending selections to the
+         selected-text bubble. -->
+    <script src="../content/quickselect.js"></script>
     <script type="module" src="sidebar.js"></script>
   </body>
 </html>
