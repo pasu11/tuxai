@@ -19,7 +19,7 @@ It provides:
 - Bilingual UI (English / 中文)
 - Light/dark theme, adjustable text size, interface scale, and context size
 
-![TuxAI sidebar: chat with selected text and tool buttons, cloud and local server settings, per-tool models, text-to-speech, UI and backup settings, and the quick-select popup on a page](https://raw.githubusercontent.com/pasu11/tuxai/main/screenshots/01.jpg)
+![TuxAI sidebar: chat with selected text and Chinese tool buttons, cloud and local server settings, UI display options, built-in text-to-speech and web search, per-tool models, backup/restore, and the quick-select translation popup on a Wikipedia page](https://raw.githubusercontent.com/pasu11/tuxai/main/screenshots/02.jpg)
 
 ## Requirements
 
