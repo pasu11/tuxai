@@ -4646,14 +4646,35 @@ function getChatAnchor() {
   return dom.chat.scrollTop + getChatTopInset();
 }
 
+// Where a jump would put the scroll position: the message top aligned under the
+// top inset, clamped to the scrollable range. Arrow visibility and the click
+// handler both use this, so "visible" always means "clicking moves the view".
+function getJumpTargetScroll(messageTop) {
+  if (!dom.chat) return 0;
+  const inset = getChatTopInset();
+  const maxScroll = Math.max(0, dom.chat.scrollHeight - dom.chat.clientHeight);
+  return Math.min(maxScroll, Math.max(0, messageTop - inset));
+}
+
 // Hide a direction when there is nothing to jump to, and the whole stack when
 // neither direction is available.
+//
+// "Has a target" means clicking actually moves the view: a message below the
+// anchor counts only while its clamped target is further down than we are, so
+// the down arrow stays visible during the last few pixels of scrolling (the
+// jump goes to maxScroll) and disappears only at the very bottom. The old
+// version required a full alignment and hid the arrow too early.
 function updateChatNavButtons() {
   if (!dom.chat || !dom.jumpPrevUserBtn || !dom.jumpNextUserBtn) return;
+  const scrollTop = dom.chat.scrollTop;
   const anchor = getChatAnchor();
   const tops = getUserMessages().map(getMessageTop);
-  const hasPrev = tops.some((top) => top < anchor - 1);
-  const hasNext = tops.some((top) => top > anchor + 1);
+  const hasPrev = tops.some(
+    (top) => top < anchor - 1 && getJumpTargetScroll(top) < scrollTop - 1
+  );
+  const hasNext = tops.some(
+    (top) => top > anchor + 1 && getJumpTargetScroll(top) > scrollTop + 1
+  );
   dom.jumpPrevUserBtn.hidden = !hasPrev;
   dom.jumpNextUserBtn.hidden = !hasNext;
   if (dom.chatJumpStack) dom.chatJumpStack.hidden = !(hasPrev || hasNext);
@@ -4672,9 +4693,9 @@ function updateChatNavButtons() {
 //   changes and the target would otherwise land on a one-line bubble.
 function jumpToUserMessage(direction) {
   if (!dom.chat) return;
-  // Messages are aligned to this anchor, so both the search and the final
-  // scroll position use the same reference point.
   const anchor = getChatAnchor();
+  // Any user message is a candidate; whether the jump actually moves is decided
+  // by the clamped target below, the same rule the arrows use for visibility.
   const entries = getUserMessages()
     .map((el) => ({ el, top: getMessageTop(el) }))
     .filter((entry) => Number.isFinite(entry.top));
@@ -4691,11 +4712,7 @@ function jumpToUserMessage(direction) {
 
   if (target.el._collapsed) toggleUserMessageCollapse(target.el);
 
-  const maxScroll = Math.max(0, dom.chat.scrollHeight - dom.chat.clientHeight);
-  const desired = Math.min(
-    maxScroll,
-    Math.max(0, getMessageTop(target.el) - getChatTopInset())
-  );
+  const desired = getJumpTargetScroll(getMessageTop(target.el));
   autoScrollMode = "off";
   dom.chat.scrollTo({ top: desired, behavior: "instant" });
   lastChatScrollTop = dom.chat.scrollTop;
