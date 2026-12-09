@@ -117,5 +117,5 @@ a new animated thinking indicator (spinning arc + label) replaces the static "Th
 sidebar: selecting text in a chat message now honours the configured popup shortcuts (the tool list, or the quick tool that runs directly) without sending the selection to the "From your selected text" card
 
 
-1.8.2
+1.8.4
 add floating up/down button jump between user messages.
