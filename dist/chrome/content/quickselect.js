@@ -1618,8 +1618,21 @@
   const POPUP_TITLE_COLOR = "#5eead4";
   const POPUP_TITLE_FALLBACK_COLOR = "#ff3b30";
 
+  function normalizeResultText(text) {
+    return String(text || "")
+      .replace(/\r\n?/g, "\n")
+      .trim();
+  }
+
+  function isSameAsOriginal(text, original) {
+    const a = normalizeResultText(text);
+    const b = normalizeResultText(original);
+    return !!b && a === b;
+  }
+
   function showPopupResult(text, titleText, options = {}) {
     popupResultText = String(text || "");
+    const unchanged = isSameAsOriginal(popupResultText, popupSelectedText);
     popupTitle.textContent = titleText || t("popup.result", "Result");
     popupTitle.style.color = options.fallback
       ? POPUP_TITLE_FALLBACK_COLOR
@@ -1638,6 +1651,29 @@
       userSelect: "text",
       WebkitUserSelect: "text",
     });
+
+    if (unchanged) {
+      const notice = document.createElement("div");
+      notice.setAttribute("data-tuxai-unchanged-notice", "1");
+      notice.textContent = t(
+        "popup.unchanged",
+        "Same as the original — nothing to change."
+      );
+      Object.assign(notice.style, {
+        background: "#12305a",
+        border: "1px solid #60a5fa",
+        borderLeft: "3px solid #60a5fa",
+        borderRadius: "6px",
+        padding: "6px 8px",
+        color: "#dbeafe",
+        fontSize: "12px",
+        fontWeight: "bold",
+        lineHeight: "1.4",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+      });
+      result.appendChild(notice);
+    }
 
     // The text scrolls on its own so the copy/speaker strip stays parked in the
     // bottom-right corner of the bubble no matter how long the reply is.
@@ -1658,6 +1694,7 @@
     // from an editable target that is still present in the page.
     const actions = [];
     if (
+      !unchanged &&
       !IS_SIDEBAR_HOST &&
       !popupSourceReplaced &&
       isSourceUsable(popupSelectionSource)

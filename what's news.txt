@@ -129,3 +129,5 @@ Tools settings now have Primary model and Fallback model pickers, plus an Auto-s
 1.8.9
 Add: popup windows only: fallback model when main model cannot answer (blocked words)
 Popup result header turns bright red when the answer came from the fallback model
+1.8.11
+Popup result now shows a "same as the original" notice and hides the replace button when the tool output is identical to the selected text (ignoring surrounding whitespace and line-ending differences).

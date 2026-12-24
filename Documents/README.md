@@ -220,7 +220,7 @@ By default, holding **Alt** while selecting text opens a small popup:
 1. Select text while holding **Alt** (or another configured shortcut).
 2. The TuxAI popup appears.
 3. Click a tool, for example **translate** or **summarize**.
-4. The result is shown directly in the popup. The popup can be dragged by its title bar, and the result can be selected and copied.
+4. The result is shown directly in the popup. The popup can be dragged by its title bar, and the result can be selected and copied. When the tool output is identical to the selected text (ignoring surrounding whitespace and line endings), the popup shows a blue info notice that nothing needs to change and the replace icon is omitted.
 
 You can change the shortcut (Alt, Ctrl, Shift, and combinations) or disable the popup under:
 

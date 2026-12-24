@@ -4,6 +4,16 @@ import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(root, "dist");
+const packageJson = JSON.parse(
+  await readFile(path.join(root, "package.json"), "utf8")
+);
+const packageVersion = packageJson.version;
+
+function withManifestVersion(source) {
+  const manifest = JSON.parse(source);
+  manifest.version = packageVersion;
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
 
 const entries = [
   "manifest.json",
@@ -60,6 +70,15 @@ async function buildChrome() {
   const dest = path.join(distDir, "chrome");
   await cleanAndMakeDir(dest);
   await copyEntries(dest);
+  const chromeManifest = await readFile(
+    path.join(root, "manifest.json"),
+    "utf8"
+  );
+  await writeFile(
+    path.join(dest, "manifest.json"),
+    withManifestVersion(chromeManifest),
+    "utf8"
+  );
   console.log(`Built ${path.relative(root, dest)}`);
 }
 
@@ -83,7 +102,11 @@ async function buildFirefox() {
   }
 
   await writeFile(path.join(dest, "background.js"), bundledBackground, "utf8");
-  await writeFile(path.join(dest, "manifest.json"), firefoxManifest, "utf8");
+  await writeFile(
+    path.join(dest, "manifest.json"),
+    withManifestVersion(firefoxManifest),
+    "utf8"
+  );
   await rm(path.join(dest, "manifest.firefox.json"), { force: true });
   console.log(`Built ${path.relative(root, dest)}`);
 }
