@@ -10,6 +10,11 @@ import {
 } from "../lib/tools.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import {
+  buildFallbackChain,
+  classifyFailure,
+  classifyHttpFailure,
+} from "../lib/fallback.js";
+import {
   DEFAULT_PAGE_CHARS,
   DEFAULT_PAGE_LIMIT,
   DEFAULT_RESULT_LIMIT,
@@ -235,6 +240,7 @@ const WEB_SEARCH_FETCH_PAGES_KEY = "penguin_web_search_fetch_pages";
 const WEB_SEARCH_NATIVE_OPENAI_KEY = "penguin_web_search_native_openai";
 const WEB_SEARCH_DEEPSEEK_KEY = "penguin_web_search_deepseek";
 const WEB_SEARCH_TAB_FALLBACK_KEY = "penguin_web_search_tab_fallback";
+const AUTO_FALLBACK_KEY = "penguin_auto_fallback";
 const MAX_SEARCH_ROUNDS = 3;
 
 // Function tool handed to OpenAI-compatible providers. The model decides when
@@ -290,6 +296,7 @@ const BACKUP_LOCAL_STORAGE_KEYS = [
   WEB_SEARCH_ENABLED_KEY,
   WEB_SEARCH_FETCH_PAGES_KEY,
   WEB_SEARCH_NATIVE_OPENAI_KEY,
+  AUTO_FALLBACK_KEY,
 ];
 
 const dom = {
@@ -384,6 +391,11 @@ const dom = {
   toolModelTrigger: document.getElementById("tool-model-trigger"),
   toolModelLabel: document.getElementById("tool-model-label"),
   toolModelMenu: document.getElementById("tool-model-menu"),
+  toolFallbackModelPicker: document.getElementById("tool-fallback-model-picker"),
+  toolFallbackModelTrigger: document.getElementById("tool-fallback-model-trigger"),
+  toolFallbackModelLabel: document.getElementById("tool-fallback-model-label"),
+  toolFallbackModelMenu: document.getElementById("tool-fallback-model-menu"),
+  toolAutoFallback: document.getElementById("tool-auto-fallback"),
   toolPrompt: document.getElementById("tool-prompt"),
   saveTool: document.getElementById("save-tool"),
   deleteTool: document.getElementById("delete-tool"),
@@ -456,6 +468,8 @@ const state = {
   quickToolId: "",
   editingToolId: null,
   editingToolModelRef: "",
+  editingToolFallbackModelRef: "",
+  autoFallback: localStorage.getItem(AUTO_FALLBACK_KEY) !== "false",
   selectedText: "",
   // Multiple concurrent conversations. The active tab is projected onto
   // `state.messages` / `state.attachments` / `state.currentSessionId` below so
@@ -571,6 +585,7 @@ async function init() {
   await hydrateTtsSettingsFromStorage();
   await hydrateWebSearchSettings();
   bindWebSearchSettings();
+  await hydrateAutoFallback();
   const savedInterfaceScale = parseFloat(
     localStorage.getItem(INTERFACE_SCALE_KEY)
   );
@@ -968,8 +983,19 @@ function bindEvents() {
   dom.resetTools.addEventListener("click", resetTools);
   dom.toolModelTrigger.addEventListener("click", (event) => {
     event.stopPropagation();
-    toggleToolModelMenu();
+    toggleToolModelMenu("primary");
   });
+  if (dom.toolFallbackModelTrigger) {
+    dom.toolFallbackModelTrigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleToolModelMenu("fallback");
+    });
+  }
+  if (dom.toolAutoFallback) {
+    dom.toolAutoFallback.addEventListener("change", () => {
+      setAutoFallback(dom.toolAutoFallback.checked);
+    });
+  }
   dom.newChatBtn.addEventListener("click", clearChat);
   if (dom.newTabBtn) dom.newTabBtn.addEventListener("click", newTab);
   dom.clearSelection.addEventListener("click", clearSelectedText);
@@ -988,7 +1014,13 @@ function bindEvents() {
       dom.toolModelPicker &&
       !dom.toolModelPicker.contains(event.target)
     ) {
-      closeToolModelMenu();
+      closeToolModelMenu("primary");
+    }
+    if (
+      dom.toolFallbackModelPicker &&
+      !dom.toolFallbackModelPicker.contains(event.target)
+    ) {
+      closeToolModelMenu("fallback");
     }
     if (
       dom.manageToolPicker &&
@@ -1021,7 +1053,8 @@ function bindEvents() {
     }
     if (event.key !== "Escape") return;
     closeQuickModelMenu();
-    closeToolModelMenu();
+    closeToolModelMenu("primary");
+    closeToolModelMenu("fallback");
     closeManageToolMenu();
     // The find bar sits on top of the chat: dismiss it before any panel behind
     // it so one Escape does not close both.
@@ -1044,7 +1077,8 @@ function bindEvents() {
   // which the document click handler cannot see; close open dropdowns on blur.
   window.addEventListener("blur", () => {
     closeQuickModelMenu();
-    closeToolModelMenu();
+    closeToolModelMenu("primary");
+    closeToolModelMenu("fallback");
     closeManageToolMenu();
   });
 
@@ -2069,6 +2103,7 @@ function isBackupStorageKey(key) {
     "penguin_tool_overrides",
     "penguin_tool_deleted",
     "penguin_tool_order",
+    AUTO_FALLBACK_KEY,
     // TTS settings are mirrored into storage.local so the background worker
     // can read them; they must be part of the backup too.
     "penguin_tts_model",
@@ -3806,38 +3841,80 @@ function toolModelRefLabel(ref) {
   return displayModelName(model) || ref;
 }
 
-function updateToolModelTrigger() {
-  if (!dom.toolModelLabel || !dom.toolModelTrigger) return;
-  const ref = state.editingToolModelRef || "";
-  const effective = ref || currentQuickModelId() || "";
-  const label = ref ? toolModelRefLabel(ref) : toolModelSameAsChatLabel();
-
-  dom.toolModelLabel.textContent = "";
-  const kind = quickModelKindFromId(effective);
-  if (kind) dom.toolModelLabel.appendChild(createModelIconElement(kind));
-  const text = document.createElement("span");
-  text.textContent = label || t("composer.noModel", "No model selected");
-  dom.toolModelLabel.appendChild(text);
-  dom.toolModelTrigger.title =
-    label || t("composer.switchModel", "Switch model");
+// Two pickers share the same menu logic: "primary" (used normally) and
+// "fallback" (used only when the primary model refuses or returns empty).
+function toolModelPickerParts(field) {
+  if (field === "fallback") {
+    return {
+      picker: dom.toolFallbackModelPicker,
+      trigger: dom.toolFallbackModelTrigger,
+      label: dom.toolFallbackModelLabel,
+      menu: dom.toolFallbackModelMenu,
+    };
+  }
+  return {
+    picker: dom.toolModelPicker,
+    trigger: dom.toolModelTrigger,
+    label: dom.toolModelLabel,
+    menu: dom.toolModelMenu,
+  };
 }
 
-function renderToolModelMenu() {
-  if (!dom.toolModelMenu) return;
-  dom.toolModelMenu.innerHTML = "";
+function getToolModelRef(field) {
+  return field === "fallback"
+    ? state.editingToolFallbackModelRef || ""
+    : state.editingToolModelRef || "";
+}
 
-  const selectedRef = state.editingToolModelRef || "";
+function setToolModelRef(field, value) {
+  if (field === "fallback") state.editingToolFallbackModelRef = value || "";
+  else state.editingToolModelRef = value || "";
+}
 
-  const sameButton = document.createElement("button");
-  sameButton.type = "button";
-  sameButton.className = "quick-model-option" + (selectedRef ? "" : " active");
-  sameButton.setAttribute("role", "option");
-  sameButton.setAttribute("aria-selected", String(!selectedRef));
-  const sameText = document.createElement("span");
-  sameText.textContent = toolModelSameAsChatLabel();
-  sameButton.appendChild(sameText);
-  sameButton.addEventListener("click", () => selectToolModelOption(""));
-  dom.toolModelMenu.appendChild(sameButton);
+function updateToolModelTrigger(field = "primary") {
+  const parts = toolModelPickerParts(field);
+  if (!parts.label || !parts.trigger) return;
+  const ref = getToolModelRef(field);
+  const effective =
+    ref || (field === "fallback" ? "" : currentQuickModelId() || "");
+  const label =
+    field === "fallback"
+      ? ref
+        ? toolModelRefLabel(ref)
+        : t("tools.fallbackNone", "No fallback (do not switch)")
+      : ref
+        ? toolModelRefLabel(ref)
+        : toolModelSameAsChatLabel();
+
+  parts.label.textContent = "";
+  const kind = quickModelKindFromId(effective);
+  if (kind) parts.label.appendChild(createModelIconElement(kind));
+  const text = document.createElement("span");
+  text.textContent = label || t("composer.noModel", "No model selected");
+  parts.label.appendChild(text);
+  parts.trigger.title = label || t("composer.switchModel", "Switch model");
+}
+
+function renderToolModelMenu(field = "primary") {
+  const parts = toolModelPickerParts(field);
+  if (!parts.menu) return;
+  parts.menu.innerHTML = "";
+
+  const selectedRef = getToolModelRef(field);
+
+  const noneButton = document.createElement("button");
+  noneButton.type = "button";
+  noneButton.className = "quick-model-option" + (selectedRef ? "" : " active");
+  noneButton.setAttribute("role", "option");
+  noneButton.setAttribute("aria-selected", String(!selectedRef));
+  const noneText = document.createElement("span");
+  noneText.textContent =
+    field === "fallback"
+      ? t("tools.fallbackNone", "No fallback (do not switch)")
+      : toolModelSameAsChatLabel();
+  noneButton.appendChild(noneText);
+  noneButton.addEventListener("click", () => selectToolModelOption(field, ""));
+  parts.menu.appendChild(noneButton);
 
   let currentGroup = null;
   const options = state.modelOptions || [];
@@ -3846,7 +3923,7 @@ function renderToolModelMenu() {
       const title = document.createElement("div");
       title.className = "quick-model-group-title";
       title.textContent = item.group;
-      dom.toolModelMenu.appendChild(title);
+      parts.menu.appendChild(title);
       currentGroup = item.group;
     }
 
@@ -3864,8 +3941,8 @@ function renderToolModelMenu() {
     text.textContent = cleanModelLabel(item.label);
     button.appendChild(text);
 
-    button.addEventListener("click", () => selectToolModelOption(item.id));
-    dom.toolModelMenu.appendChild(button);
+    button.addEventListener("click", () => selectToolModelOption(field, item.id));
+    parts.menu.appendChild(button);
   }
 
   // Keep a previously chosen model visible even if it is no longer in the
@@ -3874,7 +3951,7 @@ function renderToolModelMenu() {
     const title = document.createElement("div");
     title.className = "quick-model-group-title";
     title.textContent = t("tools.modelUnavailable", "Unavailable");
-    dom.toolModelMenu.appendChild(title);
+    parts.menu.appendChild(title);
 
     const button = document.createElement("button");
     button.type = "button";
@@ -3884,45 +3961,82 @@ function renderToolModelMenu() {
     const text = document.createElement("span");
     text.textContent = toolModelRefLabel(selectedRef);
     button.appendChild(text);
-    button.addEventListener("click", () => selectToolModelOption(selectedRef));
-    dom.toolModelMenu.appendChild(button);
+    button.addEventListener("click", () =>
+      selectToolModelOption(field, selectedRef)
+    );
+    parts.menu.appendChild(button);
   }
 }
 
-function selectToolModelOption(value) {
-  state.editingToolModelRef = value || "";
-  closeToolModelMenu();
-  updateToolModelTrigger();
-  renderToolModelMenu();
+function selectToolModelOption(field, value) {
+  setToolModelRef(field, value);
+  closeToolModelMenu(field);
+  updateToolModelTrigger(field);
+  renderToolModelMenu(field);
 }
 
-function toggleToolModelMenu() {
-  if (!dom.toolModelMenu) return;
-  if (dom.toolModelMenu.hidden) openToolModelMenu();
-  else closeToolModelMenu();
+function toggleToolModelMenu(field = "primary") {
+  const parts = toolModelPickerParts(field);
+  if (!parts.menu) return;
+  if (parts.menu.hidden) openToolModelMenu(field);
+  else closeToolModelMenu(field);
 }
 
-function openToolModelMenu() {
-  if (!dom.toolModelMenu) return;
-  dom.toolModelMenu.hidden = false;
-  dom.toolModelTrigger.setAttribute("aria-expanded", "true");
+function openToolModelMenu(field = "primary") {
+  const parts = toolModelPickerParts(field);
+  if (!parts.menu) return;
+  parts.menu.hidden = false;
+  parts.trigger.setAttribute("aria-expanded", "true");
 }
 
-function closeToolModelMenu() {
-  if (!dom.toolModelMenu) return;
-  dom.toolModelMenu.hidden = true;
-  dom.toolModelTrigger.setAttribute("aria-expanded", "false");
+function closeToolModelMenu(field = "primary") {
+  const parts = toolModelPickerParts(field);
+  if (!parts.menu) return;
+  parts.menu.hidden = true;
+  parts.trigger.setAttribute("aria-expanded", "false");
 }
 
 async function refreshToolModelSelect() {
-  if (!dom.toolModelMenu) return;
   try {
     state.modelOptions = await collectModelOptions();
   } catch (error) {
     // Keep the previously collected options on failure.
   }
-  renderToolModelMenu();
-  updateToolModelTrigger();
+  renderToolModelMenu("primary");
+  updateToolModelTrigger("primary");
+  renderToolModelMenu("fallback");
+  updateToolModelTrigger("fallback");
+}
+
+function syncAutoFallbackControl() {
+  if (dom.toolAutoFallback) dom.toolAutoFallback.checked = !!state.autoFallback;
+}
+
+function setAutoFallback(value) {
+  state.autoFallback = !!value;
+  localStorage.setItem(AUTO_FALLBACK_KEY, state.autoFallback ? "true" : "false");
+  api.storage.local.set({ [AUTO_FALLBACK_KEY]: state.autoFallback });
+  syncAutoFallbackControl();
+}
+
+async function hydrateAutoFallback() {
+  try {
+    const stored = await api.storage.local.get([AUTO_FALLBACK_KEY]);
+    if (typeof stored[AUTO_FALLBACK_KEY] === "boolean") {
+      state.autoFallback = stored[AUTO_FALLBACK_KEY];
+    } else {
+      // Persist the default (on) so the sidebar and background worker always
+      // agree even if localStorage and storage.local diverge.
+      await api.storage.local.set({ [AUTO_FALLBACK_KEY]: state.autoFallback });
+    }
+    localStorage.setItem(
+      AUTO_FALLBACK_KEY,
+      state.autoFallback ? "true" : "false"
+    );
+  } catch (error) {
+    // Keep the localStorage/default value.
+  }
+  syncAutoFallbackControl();
 }
 
 function renderTools() {
@@ -4031,6 +4145,7 @@ function renderManageFields() {
     dom.toolName.value = tool.name;
     dom.toolPrompt.value = tool.prompt;
     state.editingToolModelRef = tool.modelRef || "";
+    state.editingToolFallbackModelRef = tool.fallbackModelRef || "";
     dom.toolName.disabled = false;
     dom.toolPrompt.disabled = false;
     dom.saveTool.disabled = false;
@@ -4039,6 +4154,7 @@ function renderManageFields() {
     dom.toolName.value = "";
     dom.toolPrompt.value = "";
     state.editingToolModelRef = "";
+    state.editingToolFallbackModelRef = "";
     dom.toolName.disabled = false;
     dom.toolPrompt.disabled = false;
     dom.saveTool.disabled = false;
@@ -4046,8 +4162,11 @@ function renderManageFields() {
   }
 
   updateToolOrderButtons();
-  updateToolModelTrigger();
-  renderToolModelMenu();
+  updateToolModelTrigger("primary");
+  renderToolModelMenu("primary");
+  updateToolModelTrigger("fallback");
+  renderToolModelMenu("fallback");
+  syncAutoFallbackControl();
 }
 
 function updateToolOrderButtons() {
@@ -4078,6 +4197,7 @@ async function moveTool(delta) {
 function startNewTool() {
   state.editingToolId = "custom_" + Date.now();
   state.editingToolModelRef = "";
+  state.editingToolFallbackModelRef = "";
   dom.toolName.value = "New Tool";
   dom.toolPrompt.value = "";
   dom.toolName.disabled = false;
@@ -4086,8 +4206,11 @@ function startNewTool() {
   dom.deleteTool.disabled = true;
   renderManageToolMenu();
   updateToolOrderButtons();
-  updateToolModelTrigger();
-  renderToolModelMenu();
+  updateToolModelTrigger("primary");
+  renderToolModelMenu("primary");
+  updateToolModelTrigger("fallback");
+  renderToolModelMenu("fallback");
+  syncAutoFallbackControl();
 }
 
 async function saveTool() {
@@ -4103,6 +4226,7 @@ async function saveTool() {
     name,
     prompt,
     modelRef: state.editingToolModelRef || "",
+    fallbackModelRef: state.editingToolFallbackModelRef || "",
   };
 
   if (isBuiltInTool(state.editingToolId)) {
@@ -4127,7 +4251,23 @@ async function saveTool() {
   });
 
   renderTools();
-  appendSystemMessage(`Tool "${name}" saved.`);
+  try {
+    const check = await getToolState();
+    const saved = isBuiltInTool(tool.id)
+      ? check.overrides[tool.id]
+      : check.customTools.find((item) => item.id === tool.id);
+    const fallbackSaved =
+      !!saved &&
+      String(saved.fallbackModelRef || "") === String(tool.fallbackModelRef || "");
+    appendSystemMessage(
+      `Tool "${name}" saved.` +
+        (tool.fallbackModelRef && !fallbackSaved
+          ? " Warning: the fallback model was not persisted."
+          : "")
+    );
+  } catch (error) {
+    appendSystemMessage(`Tool "${name}" saved.`);
+  }
 }
 
 async function deleteTool() {
@@ -5624,6 +5764,7 @@ async function runToolRequest({ tool, userText, clearComposer }) {
     selectedContext: "",
     collapseUserText: true,
     modelRef: tool.modelRef || "",
+    fallbackModelRef: tool.fallbackModelRef || "",
   });
 }
 
@@ -5855,6 +5996,7 @@ async function runStreamedChat({
   selectedContext,
   collapseUserText = false,
   modelRef = "",
+  fallbackModelRef = "",
 }) {
   let override = null;
   if (modelRef) {
@@ -5915,7 +6057,7 @@ async function runStreamedChat({
 
   const assistantEl = appendMessage("ai", "");
   const modelLabel = override ? displayModelName(override.model) : getModelLabel();
-  const messageLabel =
+  let messageLabel =
     [labelName, modelLabel].filter(Boolean).join(" · ") ||
     t("role.assistant", "Assistant");
   const label = assistantEl.querySelector(".message-label");
@@ -5966,6 +6108,21 @@ async function runStreamedChat({
   state.abortController = controller;
 
   try {
+    // Fixed two-level chain: the tool's primary model followed by its fallback
+    // model. An empty fallback, or the auto-switch setting being off, means
+    // there is only the primary attempt and no switching.
+    const primaryRef = modelRef || currentQuickModelId() || "";
+    const chain = buildFallbackChain({
+      primaryRef,
+      fallbackRef: fallbackModelRef,
+      autoSwitch: state.autoFallback,
+    });
+    const attemptOverrides = [override];
+    if (chain.length > 1) {
+      const fallbackOverride = await resolveToolConnection(chain[1]);
+      if (fallbackOverride) attemptOverrides.push(fallbackOverride);
+    }
+
     let fullText = "";
     let roundText = "";
     const sources = [];
@@ -5974,26 +6131,72 @@ async function runStreamedChat({
     // The last round's stream result, used to tell a finished reply from one
     // whose connection ended without the provider's end marker.
     let lastResult = null;
+    const attempts = [];
 
-    while (true) {
-      const toolsActive =
-        isWebSearchAvailable(override) && round < MAX_SEARCH_ROUNDS;
-      requestHistory = trimHistoryToFit(
-        state.messages,
-        estimated + messagesTokens(agentMessages),
-        contextSize
-      );
-      const requestMessages = buildAgentMessages(agentMessages);
-      const nativeSearch =
-        toolsActive && isNativeOpenaiSearchAvailable(override, requestMessages);
-      let result;
-      try {
-        result = await streamCompletion({
-          messages: requestMessages,
-          signal: controller.signal,
-          override,
-          tools: toolsActive ? [WEB_SEARCH_TOOL] : null,
-          nativeSearch,
+    for (
+      let attemptIndex = 0;
+      attemptIndex < attemptOverrides.length;
+      attemptIndex += 1
+    ) {
+      const attemptOverride = attemptOverrides[attemptIndex];
+      if (attemptIndex > 0) {
+        const attemptError = validateConnection(attemptOverride);
+        if (attemptError) {
+          attemptOverrides.splice(attemptIndex, 1);
+          attemptIndex -= 1;
+          continue;
+        }
+        const attemptConfig = buildRequestConfig([], attemptOverride);
+        if (
+          attemptOverride.mode === "cloud" &&
+          !(await ensureDataConsent(attemptConfig.url))
+        ) {
+          attemptOverrides.splice(attemptIndex, 1);
+          attemptIndex -= 1;
+          continue;
+        }
+        fullText = "";
+        roundText = "";
+        sources.length = 0;
+        agentMessages.length = 0;
+        round = 0;
+        lastResult = null;
+        // Wipe whatever the refused/empty primary attempt streamed so the
+        // fallback answer stands alone in the same assistant bubble.
+        cancelStreamRender(assistantEl);
+        assistantEl._rawText = "";
+        assistantEl._rawReasoning = "";
+        updateAssistantContent(assistantEl, "");
+        renderReasoningContent(assistantEl);
+        endThinking(assistantEl);
+        messageLabel =
+          [labelName, displayModelName(attemptOverride.model)]
+            .filter(Boolean)
+            .join(" · ") || t("role.assistant", "Assistant");
+        if (label) label.textContent = messageLabel;
+        setStatus("Connecting...");
+      }
+
+      while (true) {
+        const toolsActive =
+          isWebSearchAvailable(attemptOverride) && round < MAX_SEARCH_ROUNDS;
+        requestHistory = trimHistoryToFit(
+          state.messages,
+          estimated + messagesTokens(agentMessages),
+          contextSize
+        );
+        const requestMessages = buildAgentMessages(agentMessages);
+        const nativeSearch =
+          toolsActive &&
+          isNativeOpenaiSearchAvailable(attemptOverride, requestMessages);
+        let result;
+        try {
+          result = await streamCompletion({
+            messages: requestMessages,
+            signal: controller.signal,
+            override: attemptOverride,
+            tools: toolsActive ? [WEB_SEARCH_TOOL] : null,
+            nativeSearch,
           onDelta: (delta) => {
             fullText += delta;
             roundText += delta;
@@ -6021,6 +6224,23 @@ async function runStreamedChat({
             "This model/endpoint does not support tool calls, so web search was skipped."
           );
           continue;
+        }
+        if (
+          !controller.signal.aborted &&
+          error &&
+          error.status &&
+          classifyHttpFailure(error.status, error.body || error.message) ===
+            "refused"
+        ) {
+          result = {
+            toolCalls: [],
+            annotations: [],
+            finishReason: "content_filter",
+            refusal: error.body || "refused",
+            blocked: "",
+            terminated: true,
+          };
+          break;
         }
         throw error;
       }
@@ -6050,7 +6270,7 @@ async function runStreamedChat({
         setStatus(`${t("search.searching", "Searching the web")}: ${query}...`);
         let block = "";
         let deepseekDetail = "";
-        const deepseekConn = deepseekSearchConnection(override);
+        const deepseekConn = deepseekSearchConnection(attemptOverride);
         if (deepseekConn) {
           setStatus(
             `${t(
@@ -6137,8 +6357,41 @@ async function runStreamedChat({
           content: block,
         });
       }
-      round += 1;
-      setStatus("Generating...");
+        round += 1;
+        setStatus("Generating...");
+      }
+
+      const failure = classifyFailure({
+        text: fullText,
+        finishReason: lastResult && lastResult.finishReason,
+        refusal: lastResult && lastResult.refusal,
+        blocked: lastResult && lastResult.blocked,
+        toolCalls: lastResult && lastResult.toolCalls,
+      });
+      const attemptLabel =
+        (attemptOverride && displayModelName(attemptOverride.model)) ||
+        getModelLabel() ||
+        "current model";
+      if (failure) {
+        attempts.push({ label: attemptLabel, failure });
+        if (attemptIndex < attemptOverrides.length - 1) {
+          const nextLabel =
+            displayModelName(attemptOverrides[attemptIndex + 1]?.model) ||
+            "fallback model";
+          appendSystemMessage(
+            t(
+              "tools.fallbackSwitching",
+              "Model {from} failed ({reason}); retrying with {to}."
+            )
+              .replace("{from}", attemptLabel)
+              .replace("{reason}", failure)
+              .replace("{to}", nextLabel)
+          );
+          continue;
+        }
+        break;
+      }
+      break;
     }
 
     const storedUserText = attachmentNames
@@ -6167,7 +6420,19 @@ async function runStreamedChat({
     } else {
       assistantEl.remove();
       setStatus("No response content");
-      appendSystemMessage("The model returned an empty response.");
+      const tried = attemptOverrides.map((item, index) => {
+        const name = displayModelName(item && item.model) || "current model";
+        const failure = attempts[index] && attempts[index].failure;
+        return failure ? `${name} (${failure})` : name;
+      });
+      appendSystemMessage(
+        tried.length > 1
+          ? t(
+              "tools.fallbackFailed",
+              "Both the primary and fallback models failed. Tried: {models}"
+            ).replace("{models}", tried.join(", "))
+          : "The model returned an empty response."
+      );
     }
     await saveCurrentSession();
     renderTabs();
@@ -6317,6 +6582,7 @@ function getModelLabel() {
 async function clearChat() {
   if (state.generating) stopGenerating();
   hideHistoryPanel();
+  clearSelectedText();
 
   const tab = getActiveTab();
   if (tab && tab.messages.length > 0) {
@@ -6566,6 +6832,7 @@ function newTab() {
   state.tabs.push(tab);
   state.activeTabId = tab.id;
   applyActiveTab();
+  clearSelectedText();
   scheduleTabsSave();
   dom.messageInput.focus();
 }
@@ -7910,8 +8177,10 @@ async function refreshUnifiedModelSelect() {
     empty.textContent = t("composer.noModel", "No model selected");
     dom.quickModelMenu.appendChild(empty);
     updateQuickModelTrigger();
-    renderToolModelMenu();
-    updateToolModelTrigger();
+    renderToolModelMenu("primary");
+    updateToolModelTrigger("primary");
+    renderToolModelMenu("fallback");
+    updateToolModelTrigger("fallback");
     return;
   }
 
@@ -7942,8 +8211,10 @@ async function refreshUnifiedModelSelect() {
 
   updateQuickModelTrigger();
   renderQuickModelMenu(options, current);
-  renderToolModelMenu();
-  updateToolModelTrigger();
+  renderToolModelMenu("primary");
+  updateToolModelTrigger("primary");
+  renderToolModelMenu("fallback");
+  updateToolModelTrigger("fallback");
 }
 
 function quickModelKindFromId(id) {
@@ -8744,6 +9015,7 @@ async function streamCompletion({
       `HTTP ${response.status} - ${text || response.statusText}`
     );
     error.status = response.status;
+    error.body = text;
     throw error;
   }
 
@@ -8951,6 +9223,9 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
     toolCalls: [],
     annotations: [],
     finishReason: "",
+    refusal: "",
+    blocked: "",
+    stopReason: "",
     terminated: false,
   };
 
@@ -8996,6 +9271,9 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
     if (Array.isArray(message.tool_calls)) {
       message.tool_calls.forEach((toolCall) => mergeToolCall(toolCall));
     }
+    if (data.done_reason || data.finish_reason) {
+      result.finishReason = data.done_reason || data.finish_reason;
+    }
     if (data.done) {
       result.terminated = true;
       return true;
@@ -9022,6 +9300,9 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
       if ((delta.reasoning_content || delta.reasoning) && onReasoning) {
         onReasoning(delta.reasoning_content || delta.reasoning);
       }
+      if (typeof delta.refusal === "string" && delta.refusal) {
+        result.refusal += delta.refusal;
+      }
       if (delta.content) onDelta(delta.content);
       if (Array.isArray(delta.tool_calls)) {
         delta.tool_calls.forEach((toolCall) => mergeToolCall(toolCall));
@@ -9042,6 +9323,18 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
       if (data.type === "message_stop") {
         result.terminated = true;
         return true;
+      }
+      if (data.type === "message_delta" && data.delta && data.delta.stop_reason) {
+        result.stopReason = data.delta.stop_reason;
+        if (data.delta.stop_reason === "refusal") result.refusal += "refusal";
+      }
+      if (data.type === "error" && data.error) {
+        if (
+          data.error.type === "refusal" ||
+          /refus/i.test(String(data.error.message || ""))
+        ) {
+          result.refusal += String(data.error.message || "refusal");
+        }
       }
       if (data.type === "content_block_delta" && data.delta) {
         if (data.delta.type === "text_delta" && data.delta.text) {
@@ -9072,8 +9365,15 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
         data.candidates[0] &&
         data.candidates[0].content &&
         data.candidates[0].content.parts;
+      if (data.promptFeedback && data.promptFeedback.blockReason) {
+        result.blocked = String(data.promptFeedback.blockReason);
+      }
       if (data.candidates && data.candidates[0] && data.candidates[0].finishReason) {
+        result.finishReason = data.candidates[0].finishReason;
         result.terminated = true;
+      }
+      if (data.error) {
+        result.blocked = String(data.error.message || data.error.status || "error");
       }
       if (Array.isArray(parts)) {
         const text = parts.map((part) => part.text || "").join("");
@@ -9093,6 +9393,7 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
     try {
       const data = JSON.parse(payload);
       if (data.text) onDelta(data.text);
+      if (data.finish_reason) result.finishReason = String(data.finish_reason);
       if (data.event_type === "stream-end") {
         result.terminated = true;
         return true;
@@ -9118,7 +9419,7 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
     if (type === "response.output_text.delta" && typeof data.delta === "string") {
       onDelta(data.delta);
     } else if (type === "response.refusal.delta" && typeof data.delta === "string") {
-      onDelta(data.delta);
+      result.refusal += data.delta;
     } else if (
       type === "response.reasoning_summary_text.delta" &&
       onReasoning &&
@@ -9129,6 +9430,13 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
       result.annotations.push(data.annotation);
     } else if (type === "response.completed") {
       result.terminated = true;
+      const completedResponse = data.response || {};
+      if (completedResponse.incomplete_details && completedResponse.incomplete_details.reason) {
+        result.finishReason = completedResponse.incomplete_details.reason;
+        if (completedResponse.incomplete_details.reason === "content_filter") {
+          result.blocked = "content_filter";
+        }
+      }
       const output = data.response && data.response.output;
       if (Array.isArray(output)) {
         for (const item of output) {
@@ -9148,6 +9456,15 @@ async function consumeStream(response, kind, onDelta, onReasoning) {
       const detail = responseObj.error || {};
       const reason =
         responseObj.incomplete_details && responseObj.incomplete_details.reason;
+      if (
+        reason === "content_filter" ||
+        /content_policy|content_filter/i.test(String(detail.code || ""))
+      ) {
+        result.blocked = String(reason || detail.code);
+        result.finishReason = String(reason || detail.code);
+        result.terminated = true;
+        return true;
+      }
       const error = new Error(
         detail.message ||
           (reason ? `Response incomplete: ${reason}` : "OpenAI response failed")

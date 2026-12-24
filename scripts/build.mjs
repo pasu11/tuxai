@@ -49,6 +49,13 @@ function stripToolsImport(source) {
   );
 }
 
+function stripFallbackImport(source) {
+  return source.replace(
+    /import\s*\{[\s\S]*?\}\s*from\s*["']\.\/lib\/fallback\.js["'];\n?/,
+    ""
+  );
+}
+
 async function buildChrome() {
   const dest = path.join(distDir, "chrome");
   await cleanAndMakeDir(dest);
@@ -62,13 +69,14 @@ async function buildFirefox() {
   await copyEntries(dest);
 
   const toolsSource = await readFile(path.join(root, "lib", "tools.js"), "utf8");
+  const fallbackSource = await readFile(path.join(root, "lib", "fallback.js"), "utf8");
   const backgroundSource = await readFile(path.join(root, "background.js"), "utf8");
   const firefoxManifest = await readFile(
     path.join(root, "manifest.firefox.json"),
     "utf8"
   );
 
-  const bundledBackground = `${stripModuleSyntaxForBackground(toolsSource)}\n${stripToolsImport(backgroundSource)}\n`;
+  const bundledBackground = `${stripModuleSyntaxForBackground(toolsSource)}\n${stripModuleSyntaxForBackground(fallbackSource)}\n${stripFallbackImport(stripToolsImport(backgroundSource))}\n`;
 
   if (/import\s+.*from/.test(bundledBackground)) {
     throw new Error("Firefox background bundle still contains an import statement.");

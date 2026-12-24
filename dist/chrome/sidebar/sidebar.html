@@ -348,7 +348,7 @@
             <input id="tool-name" type="text" placeholder="Tool name" spellcheck="false" data-i18n-placeholder="tools.namePlaceholder" />
           </div>
           <div class="field">
-            <label data-i18n="tools.model">Model</label>
+            <label data-i18n="tools.primaryModel">Primary model</label>
             <div id="tool-model-picker" class="quick-model-picker tool-model-picker">
               <button id="tool-model-trigger" type="button" class="quick-model-trigger" aria-haspopup="listbox" aria-expanded="false" data-i18n-title="composer.switchModel">
                 <span id="tool-model-label" class="quick-model-label"></span>
@@ -358,7 +358,26 @@
               </button>
               <div id="tool-model-menu" class="quick-model-menu tool-model-menu" role="listbox" aria-label="Models" hidden></div>
             </div>
-            <p class="hint" data-i18n="tools.modelHint">Defaults to the model selected in the chat window. Pick another fetched model to always use it for this tool.</p>
+            <p class="hint" data-i18n="tools.primaryModelHint">Defaults to the model selected in the chat window. Pick another fetched model to always use it for this tool.</p>
+          </div>
+          <div class="field">
+            <label data-i18n="tools.fallbackModel">Fallback model</label>
+            <div id="tool-fallback-model-picker" class="quick-model-picker tool-model-picker">
+              <button id="tool-fallback-model-trigger" type="button" class="quick-model-trigger" aria-haspopup="listbox" aria-expanded="false" data-i18n-title="composer.switchModel">
+                <span id="tool-fallback-model-label" class="quick-model-label"></span>
+                <svg class="quick-model-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m6 9 6 6 6-6"></path>
+                </svg>
+              </button>
+              <div id="tool-fallback-model-menu" class="quick-model-menu tool-model-menu" role="listbox" aria-label="Models" hidden></div>
+            </div>
+            <p class="hint" data-i18n="tools.fallbackModelHint">Used only when the primary model refuses or returns an empty response. Leave empty to never switch.</p>
+          </div>
+          <div class="field">
+            <label class="search-check" data-i18n-tooltip="tools.autoSwitchHint">
+              <input id="tool-auto-fallback" type="checkbox" checked />
+              <span data-i18n="tools.autoSwitch">Auto-switch model on refusal or empty reply</span>
+            </label>
           </div>
           <div class="field">
             <label for="tool-prompt" data-i18n="tools.systemPrompt">System prompt</label>

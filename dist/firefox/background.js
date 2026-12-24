@@ -65,13 +65,27 @@ function isBuiltInTool(id) {
 // finally applies the user-defined order. Ids that are not in the order list
 // (new tools, tools from an older backup) keep their default relative order and
 // go last; ids in the order list that no longer exist are ignored.
+// Older saved tools predate the fallback model field; normalize so callers can
+// read `fallbackModelRef` without per-site `|| ""` guards.
+function normalizeTool(tool) {
+  if (!tool || typeof tool !== "object") return tool;
+  return {
+    ...tool,
+    modelRef: typeof tool.modelRef === "string" ? tool.modelRef : "",
+    fallbackModelRef:
+      typeof tool.fallbackModelRef === "string" ? tool.fallbackModelRef : "",
+  };
+}
+
 function effectiveToolsFromState(state) {
   const builtins = [];
   for (const tool of BUILTIN_TOOLS) {
     if (state.deleted.includes(tool.id)) continue;
-    builtins.push(state.overrides[tool.id] || tool);
+    builtins.push(normalizeTool(state.overrides[tool.id] || tool));
   }
-  const tools = builtins.concat(state.customTools);
+  const tools = builtins.concat(
+    (state.customTools || []).map(normalizeTool)
+  );
   const order = Array.isArray(state.order) ? state.order : [];
   if (!order.length) return tools;
 
@@ -106,6 +120,83 @@ function moveToolId(orderIds, id, delta) {
   const ids = orderIds.slice();
   [ids[index], ids[target]] = [ids[target], ids[index]];
   return ids;
+}
+
+// TuxAI - shared fallback helpers (pure, no DOM or storage access).
+//
+// A model can fail to answer because the provider filtered/refused the input
+// (often surfaced as an empty stream plus a finish/stop reason). These helpers
+// classify that failure and build the fixed primary -> fallback model chain.
+
+// "cloud::<provider>::<model>" or "server::<type>::<model>"
+function parseModelRef(ref) {
+  const raw = String(ref || "").trim();
+  if (!raw) return null;
+  const [kind, key, ...modelParts] = raw.split("::");
+  const model = modelParts.join("::");
+  if ((kind !== "cloud" && kind !== "server") || !key || !model) return null;
+  return { kind, key, model };
+}
+
+const REFUSAL_FINISH_REASONS = new Set([
+  "content_filter",
+  "refusal",
+  "safety",
+  "recitation",
+  "blocklist",
+  "prohibited_content",
+  "spii",
+  "error_toxic",
+  "error_limit",
+]);
+
+// Returns "refused" when the provider explicitly said it filtered/refused,
+// "empty" when the response finished without any text or tool calls, or null
+// when there is a real answer (or a tool call the caller should process).
+function classifyFailure({ text, finishReason, refusal, blocked, toolCalls } = {}) {
+  const answer = typeof text === "string" ? text : "";
+  const hasToolCalls =
+    (Array.isArray(toolCalls) && toolCalls.length > 0) ||
+    (Number.isInteger(toolCalls) && toolCalls > 0);
+  if (hasToolCalls) return null;
+
+  if (refusal || blocked) return "refused";
+
+  const reason = String(finishReason || "").trim().toLowerCase();
+  if (reason && REFUSAL_FINISH_REASONS.has(reason)) return "refused";
+
+  if (!answer.trim()) return "empty";
+  return null;
+}
+
+// Provider APIs sometimes report content moderation as an HTTP 400/403 error
+// (for example DeepSeek's "Content Exists Risk") instead of an empty stream.
+// Treat those as refusals so the fallback chain still runs.
+function classifyHttpFailure(status, bodyText) {
+  const code = Number(status);
+  if (code !== 400 && code !== 403 && code !== 422) return null;
+  const body = String(bodyText || "");
+  if (
+    /content[_ -]?(filter|policy)|content exists risk|policy violation|moderation|safety|refus|sensitive/i.test(
+      body
+    ) ||
+    /(内容|文本).{0,8}(审核|违规|安全)|敏感内容/.test(body)
+  ) {
+    return "refused";
+  }
+  return null;
+}
+
+// Fixed two-level chain: primary model -> fallback model. An empty fallback
+// ref or a disabled auto-switch means "never switch"; no automatic third
+// candidate is invented.
+function buildFallbackChain({ primaryRef, fallbackRef, autoSwitch } = {}) {
+  const primary = String(primaryRef || "").trim();
+  const fallback = String(fallbackRef || "").trim();
+  const chain = [];
+  if (primary) chain.push(primary);
+  if (autoSwitch && fallback && fallback !== primary) chain.push(fallback);
+  return chain;
 }
 
 // TuxAI - background service worker / event page.
@@ -529,9 +620,65 @@ async function runPopupToolRequest(toolId, text) {
     "penguin_mode",
     "penguin_server_type",
     "cloud_provider",
+    "penguin_auto_fallback",
   ]);
+  const autoSwitch = settings.penguin_auto_fallback !== false;
+  const primaryRef = String(tool.modelRef || "").trim();
+  const fallbackRef = String(tool.fallbackModelRef || "").trim();
+  const attempts = [];
 
-  const override = await resolveToolModelRef(tool.modelRef);
+  const recordAttempt = (result, ref, fallbackLabel) => {
+    attempts.push({
+      label: result.label || fallbackLabel || ref || "current model",
+      failure: result.failure || (result.ok ? "ok" : "error"),
+      error: result.ok ? "" : result.error || "",
+    });
+  };
+
+  const primary = await runPopupToolAttempt(tool, text, settings, primaryRef);
+  recordAttempt(primary, primaryRef, "primary model");
+  if (primary.ok) return { ...primary, attempts };
+  if (!primary.retryable) {
+    return {
+      ...primary,
+      attempts,
+      error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}): ${primary.error}`,
+    };
+  }
+
+  if (!autoSwitch || !fallbackRef || fallbackRef === primaryRef) {
+    const reason = !autoSwitch
+      ? "Auto-switch is off."
+      : !fallbackRef
+        ? "No fallback model is set for this tool."
+        : "Fallback model is the same as the primary model.";
+    return {
+      ...primary,
+      attempts,
+      error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}): ${primary.error} ${reason}`,
+    };
+  }
+
+  const fallback = await runPopupToolAttempt(tool, text, settings, fallbackRef);
+  recordAttempt(fallback, fallbackRef, "fallback model");
+  if (fallback.ok) {
+    return {
+      ...fallback,
+      attempts,
+      fallbackFrom: attempts[0].label,
+      switched: true,
+    };
+  }
+  return {
+    ok: false,
+    attempts,
+    retryable: false,
+    error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}: ${primary.error}) -> fallback model ${attempts[1].label} failed (${attempts[1].failure}: ${fallback.error}).`,
+  };
+}
+
+async function runPopupToolAttempt(tool, text, settings, modelRef) {
+  const override = await resolveToolModelRef(modelRef);
   const mode = override ? override.mode : settings.penguin_mode || "server";
   const messages = [
     { role: "system", content: tool.prompt },
@@ -548,7 +695,7 @@ async function runPopupToolRequest(toolId, text) {
       : settings.penguin_server_type || "ollama";
     const defaults = SERVER_DEFAULTS[type];
     if (!defaults) {
-      return { ok: false, error: `Unknown local backend: ${type}` };
+      return { ok: false, retryable: false, error: `Unknown local backend: ${type}` };
     }
 
     const keys = [`server_url_${type}`, `server_model_${type}`];
@@ -565,10 +712,10 @@ async function runPopupToolRequest(toolId, text) {
         : storedModel || "local-model";
 
     if (!baseUrl) {
-      return { ok: false, error: "Local server endpoint URL is not set." };
+      return { ok: false, retryable: false, error: "Local server endpoint URL is not set." };
     }
     if (!model) {
-      return { ok: false, error: "Model name is required for Ollama endpoints." };
+      return { ok: false, retryable: false, error: "Model name is required for Ollama endpoints." };
     }
 
     const backendLabel =
@@ -619,13 +766,13 @@ async function runPopupToolRequest(toolId, text) {
       : stored[keys[2]] || defaults.model;
 
     if (!baseUrl) {
-      return { ok: false, error: "Cloud API URL is not set." };
+      return { ok: false, retryable: false, error: "Cloud API URL is not set." };
     }
     if (!apiKey) {
-      return { ok: false, error: "Cloud API key is not set." };
+      return { ok: false, retryable: false, error: "Cloud API key is not set." };
     }
     if (!model) {
-      return { ok: false, error: "Cloud model is not set." };
+      return { ok: false, retryable: false, error: "Cloud model is not set." };
     }
 
     const providerName = await getCloudProviderLabel(provider);
@@ -740,49 +887,92 @@ async function runPopupToolRequest(toolId, text) {
 
     if (!response.ok) {
       const body = await response.text();
-      throw new Error(`HTTP ${response.status} - ${body || response.statusText}`);
+      if (classifyHttpFailure(response.status, body) === "refused") {
+        return {
+          ok: false,
+          retryable: true,
+          failure: "refused",
+          error: "The model refused the request.",
+          label,
+          model: modelName,
+        };
+      }
+      const httpError = new Error(
+        `HTTP ${response.status} - ${body || response.statusText}`
+      );
+      httpError.status = response.status;
+      throw httpError;
     }
 
     const data = await response.json();
     let resultText = "";
+    let finishReason = "";
+    let refusal = "";
+    let blocked = "";
 
     if (config.kind === "ollama") {
       resultText = (data.message && data.message.content) || "";
+      finishReason = data.done_reason || data.finish_reason || "";
     } else if (config.kind === "anthropic") {
       const blocks = Array.isArray(data.content) ? data.content : [];
       resultText = blocks
         .filter((block) => block.type === "text")
         .map((block) => block.text || "")
         .join("");
+      finishReason = data.stop_reason || "";
+      if (finishReason === "refusal") refusal = "refusal";
     } else if (config.kind === "gemini") {
-      const parts =
-        data.candidates &&
-        data.candidates[0] &&
-        data.candidates[0].content &&
-        data.candidates[0].content.parts;
+      const candidate = data.candidates && data.candidates[0];
+      const parts = candidate && candidate.content && candidate.content.parts;
       resultText = Array.isArray(parts)
         ? parts.map((part) => part.text || "").join("")
         : "";
+      finishReason = (candidate && candidate.finishReason) || "";
+      blocked =
+        (data.promptFeedback && data.promptFeedback.blockReason) || "";
     } else if (config.kind === "cohere") {
       resultText = data.text || "";
+      finishReason = data.finish_reason || "";
     } else {
-      resultText =
-        data.choices &&
-        data.choices[0] &&
-        data.choices[0].message &&
-        data.choices[0].message.content
-          ? data.choices[0].message.content
-          : "";
+      const first = data.choices && data.choices[0];
+      resultText = first && first.message && first.message.content
+        ? first.message.content
+        : "";
+      finishReason = (first && first.finish_reason) || "";
+      refusal = (first && first.message && first.message.refusal) || "";
     }
 
-    if (!resultText.trim()) {
-      return { ok: false, error: "The model returned an empty response." };
+    const failure = classifyFailure({
+      text: resultText,
+      finishReason,
+      refusal,
+      blocked,
+    });
+    if (failure) {
+      return {
+        ok: false,
+        retryable: true,
+        failure,
+        error:
+          failure === "refused"
+            ? "The model refused the request."
+            : "The model returned an empty response.",
+        label,
+        model: modelName,
+      };
     }
 
     return { ok: true, text: resultText, label, model: modelName };
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
-    return { ok: false, error: message };
+    return {
+      ok: false,
+      retryable: false,
+      failure: error && error.status ? "http_error" : "error",
+      error: message,
+      label,
+      model: modelName,
+    };
   }
 }
 

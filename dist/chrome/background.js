@@ -6,6 +6,7 @@ import {
   getEffectiveTools,
   TOOL_STORAGE_KEYS,
 } from "./lib/tools.js";
+import { classifyFailure, classifyHttpFailure } from "./lib/fallback.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
 
@@ -423,9 +424,65 @@ async function runPopupToolRequest(toolId, text) {
     "penguin_mode",
     "penguin_server_type",
     "cloud_provider",
+    "penguin_auto_fallback",
   ]);
+  const autoSwitch = settings.penguin_auto_fallback !== false;
+  const primaryRef = String(tool.modelRef || "").trim();
+  const fallbackRef = String(tool.fallbackModelRef || "").trim();
+  const attempts = [];
 
-  const override = await resolveToolModelRef(tool.modelRef);
+  const recordAttempt = (result, ref, fallbackLabel) => {
+    attempts.push({
+      label: result.label || fallbackLabel || ref || "current model",
+      failure: result.failure || (result.ok ? "ok" : "error"),
+      error: result.ok ? "" : result.error || "",
+    });
+  };
+
+  const primary = await runPopupToolAttempt(tool, text, settings, primaryRef);
+  recordAttempt(primary, primaryRef, "primary model");
+  if (primary.ok) return { ...primary, attempts };
+  if (!primary.retryable) {
+    return {
+      ...primary,
+      attempts,
+      error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}): ${primary.error}`,
+    };
+  }
+
+  if (!autoSwitch || !fallbackRef || fallbackRef === primaryRef) {
+    const reason = !autoSwitch
+      ? "Auto-switch is off."
+      : !fallbackRef
+        ? "No fallback model is set for this tool."
+        : "Fallback model is the same as the primary model.";
+    return {
+      ...primary,
+      attempts,
+      error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}): ${primary.error} ${reason}`,
+    };
+  }
+
+  const fallback = await runPopupToolAttempt(tool, text, settings, fallbackRef);
+  recordAttempt(fallback, fallbackRef, "fallback model");
+  if (fallback.ok) {
+    return {
+      ...fallback,
+      attempts,
+      fallbackFrom: attempts[0].label,
+      switched: true,
+    };
+  }
+  return {
+    ok: false,
+    attempts,
+    retryable: false,
+    error: `Primary model ${attempts[0].label} failed (${attempts[0].failure}: ${primary.error}) -> fallback model ${attempts[1].label} failed (${attempts[1].failure}: ${fallback.error}).`,
+  };
+}
+
+async function runPopupToolAttempt(tool, text, settings, modelRef) {
+  const override = await resolveToolModelRef(modelRef);
   const mode = override ? override.mode : settings.penguin_mode || "server";
   const messages = [
     { role: "system", content: tool.prompt },
@@ -442,7 +499,7 @@ async function runPopupToolRequest(toolId, text) {
       : settings.penguin_server_type || "ollama";
     const defaults = SERVER_DEFAULTS[type];
     if (!defaults) {
-      return { ok: false, error: `Unknown local backend: ${type}` };
+      return { ok: false, retryable: false, error: `Unknown local backend: ${type}` };
     }
 
     const keys = [`server_url_${type}`, `server_model_${type}`];
@@ -459,10 +516,10 @@ async function runPopupToolRequest(toolId, text) {
         : storedModel || "local-model";
 
     if (!baseUrl) {
-      return { ok: false, error: "Local server endpoint URL is not set." };
+      return { ok: false, retryable: false, error: "Local server endpoint URL is not set." };
     }
     if (!model) {
-      return { ok: false, error: "Model name is required for Ollama endpoints." };
+      return { ok: false, retryable: false, error: "Model name is required for Ollama endpoints." };
     }
 
     const backendLabel =
@@ -513,13 +570,13 @@ async function runPopupToolRequest(toolId, text) {
       : stored[keys[2]] || defaults.model;
 
     if (!baseUrl) {
-      return { ok: false, error: "Cloud API URL is not set." };
+      return { ok: false, retryable: false, error: "Cloud API URL is not set." };
     }
     if (!apiKey) {
-      return { ok: false, error: "Cloud API key is not set." };
+      return { ok: false, retryable: false, error: "Cloud API key is not set." };
     }
     if (!model) {
-      return { ok: false, error: "Cloud model is not set." };
+      return { ok: false, retryable: false, error: "Cloud model is not set." };
     }
 
     const providerName = await getCloudProviderLabel(provider);
@@ -634,49 +691,92 @@ async function runPopupToolRequest(toolId, text) {
 
     if (!response.ok) {
       const body = await response.text();
-      throw new Error(`HTTP ${response.status} - ${body || response.statusText}`);
+      if (classifyHttpFailure(response.status, body) === "refused") {
+        return {
+          ok: false,
+          retryable: true,
+          failure: "refused",
+          error: "The model refused the request.",
+          label,
+          model: modelName,
+        };
+      }
+      const httpError = new Error(
+        `HTTP ${response.status} - ${body || response.statusText}`
+      );
+      httpError.status = response.status;
+      throw httpError;
     }
 
     const data = await response.json();
     let resultText = "";
+    let finishReason = "";
+    let refusal = "";
+    let blocked = "";
 
     if (config.kind === "ollama") {
       resultText = (data.message && data.message.content) || "";
+      finishReason = data.done_reason || data.finish_reason || "";
     } else if (config.kind === "anthropic") {
       const blocks = Array.isArray(data.content) ? data.content : [];
       resultText = blocks
         .filter((block) => block.type === "text")
         .map((block) => block.text || "")
         .join("");
+      finishReason = data.stop_reason || "";
+      if (finishReason === "refusal") refusal = "refusal";
     } else if (config.kind === "gemini") {
-      const parts =
-        data.candidates &&
-        data.candidates[0] &&
-        data.candidates[0].content &&
-        data.candidates[0].content.parts;
+      const candidate = data.candidates && data.candidates[0];
+      const parts = candidate && candidate.content && candidate.content.parts;
       resultText = Array.isArray(parts)
         ? parts.map((part) => part.text || "").join("")
         : "";
+      finishReason = (candidate && candidate.finishReason) || "";
+      blocked =
+        (data.promptFeedback && data.promptFeedback.blockReason) || "";
     } else if (config.kind === "cohere") {
       resultText = data.text || "";
+      finishReason = data.finish_reason || "";
     } else {
-      resultText =
-        data.choices &&
-        data.choices[0] &&
-        data.choices[0].message &&
-        data.choices[0].message.content
-          ? data.choices[0].message.content
-          : "";
+      const first = data.choices && data.choices[0];
+      resultText = first && first.message && first.message.content
+        ? first.message.content
+        : "";
+      finishReason = (first && first.finish_reason) || "";
+      refusal = (first && first.message && first.message.refusal) || "";
     }
 
-    if (!resultText.trim()) {
-      return { ok: false, error: "The model returned an empty response." };
+    const failure = classifyFailure({
+      text: resultText,
+      finishReason,
+      refusal,
+      blocked,
+    });
+    if (failure) {
+      return {
+        ok: false,
+        retryable: true,
+        failure,
+        error:
+          failure === "refused"
+            ? "The model refused the request."
+            : "The model returned an empty response.",
+        label,
+        model: modelName,
+      };
     }
 
     return { ok: true, text: resultText, label, model: modelName };
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
-    return { ok: false, error: message };
+    return {
+      ok: false,
+      retryable: false,
+      failure: error && error.status ? "http_error" : "error",
+      error: message,
+      label,
+      model: modelName,
+    };
   }
 }
 

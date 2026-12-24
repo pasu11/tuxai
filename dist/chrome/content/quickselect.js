@@ -1615,9 +1615,15 @@
     return row;
   }
 
-  function showPopupResult(text, titleText) {
+  const POPUP_TITLE_COLOR = "#5eead4";
+  const POPUP_TITLE_FALLBACK_COLOR = "#ff3b30";
+
+  function showPopupResult(text, titleText, options = {}) {
     popupResultText = String(text || "");
     popupTitle.textContent = titleText || t("popup.result", "Result");
+    popupTitle.style.color = options.fallback
+      ? POPUP_TITLE_FALLBACK_COLOR
+      : POPUP_TITLE_COLOR;
     popupContent.innerHTML = "";
 
     const result = document.createElement("div");
@@ -1676,6 +1682,7 @@
     stopPopupSpeech();
     popupResultText = "";
     popupTitle.textContent = titleText || t("popup.error", "Error");
+    popupTitle.style.color = POPUP_TITLE_COLOR;
     popupContent.innerHTML = "";
 
     const message = document.createElement("div");
@@ -1701,6 +1708,7 @@
     stopPopupSpeech();
     popupResultText = "";
     popupTitle.textContent = titleText || t("popup.working", "Working...");
+    popupTitle.style.color = POPUP_TITLE_COLOR;
     popupContent.innerHTML = "";
     const loading = document.createElement("div");
     loading.textContent = message || t("popup.working", "Processing...");
@@ -1738,9 +1746,16 @@
 
       if (response && response.ok) {
         const model = response.model || "";
+        const switchedNote =
+          response.switched && response.fallbackFrom
+            ? ` (fallback from ${response.fallbackFrom})`
+            : "";
         showPopupResult(
           response.text,
-          model ? `${toolTitle} · ${model}` : toolTitle
+          model
+            ? `${toolTitle} · ${model}${switchedNote}`
+            : `${toolTitle}${switchedNote}`,
+          { fallback: !!response.switched }
         );
       } else {
         showPopupError(

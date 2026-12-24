@@ -122,3 +122,10 @@ add floating up/down button jump between user messages.
 
 1.8.5
 firefox/floorp: add the missing sidebar_action default icon so the sidebar switcher shows the TuxAI logo
+1.8.6
+fix: "New chat" and the new tab (+) button now dismiss the "From your selected text" bubble
+1.8.7
+Tools settings now have Primary model and Fallback model pickers, plus an Auto-switch model toggle (on by default). When the primary model refuses or returns an empty/filtered response, TuxAI retries with the fallback model; an empty fallback means no switching.
+1.8.9
+Add: popup windows only: fallback model when main model cannot answer (blocked words)
+Popup result header turns bright red when the answer came from the fallback model

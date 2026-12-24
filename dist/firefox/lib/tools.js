@@ -66,13 +66,27 @@ export function isBuiltInTool(id) {
 // finally applies the user-defined order. Ids that are not in the order list
 // (new tools, tools from an older backup) keep their default relative order and
 // go last; ids in the order list that no longer exist are ignored.
+// Older saved tools predate the fallback model field; normalize so callers can
+// read `fallbackModelRef` without per-site `|| ""` guards.
+function normalizeTool(tool) {
+  if (!tool || typeof tool !== "object") return tool;
+  return {
+    ...tool,
+    modelRef: typeof tool.modelRef === "string" ? tool.modelRef : "",
+    fallbackModelRef:
+      typeof tool.fallbackModelRef === "string" ? tool.fallbackModelRef : "",
+  };
+}
+
 export function effectiveToolsFromState(state) {
   const builtins = [];
   for (const tool of BUILTIN_TOOLS) {
     if (state.deleted.includes(tool.id)) continue;
-    builtins.push(state.overrides[tool.id] || tool);
+    builtins.push(normalizeTool(state.overrides[tool.id] || tool));
   }
-  const tools = builtins.concat(state.customTools);
+  const tools = builtins.concat(
+    (state.customTools || []).map(normalizeTool)
+  );
   const order = Array.isArray(state.order) ? state.order : [];
   if (!order.length) return tools;
 
